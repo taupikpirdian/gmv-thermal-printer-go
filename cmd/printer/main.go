@@ -1,88 +1,181 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
+	"flag"
+	"fmt"
 	"log"
+	"log/slog"
 	"os"
+	"os/signal"
 	"other/go-printer-termal/application"
-	"other/go-printer-termal/domain"
+	"other/go-printer-termal/application/pairing"
 	cfg "other/go-printer-termal/infrastructure/config"
-	escpos "other/go-printer-termal/infrastructure/escpos"
-	mqttclient "other/go-printer-termal/infrastructure/mqttclient"
-	"strings"
+	"other/go-printer-termal/infrastructure/localstate"
+	"other/go-printer-termal/infrastructure/mqttclient"
+	"other/go-printer-termal/infrastructure/spooler"
+	"path/filepath"
+	"sync"
+	"syscall"
 
-	"github.com/alexbrainman/printer"
+	"other/go-printer-termal/domain"
+	"other/go-printer-termal/internal/monitor"
+	"other/go-printer-termal/internal/ui"
 )
 
+var version = "1.0.0"
+
 func main() {
-    cfg.LoadDefaultEnv()
+	if err := run(); err != nil {
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("Print Agent stopped", "error", err.Error())
+		os.Exit(1)
+	}
+}
+func run() (runErr error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	cfg.LoadDefaultEnv()
+	options, err := cfg.LoadAgentConfig()
+	if err != nil {
+		return err
+	}
+	dataDir := flag.String("data-dir", options.DataDir, "Persistent identity and job data directory")
+	deviceName := flag.String("device-name", options.DeviceName, "Display name for this device")
+	dryRun := flag.Bool("dry-run", options.DryRun, "Render invoices without accessing a physical printer")
+	headless := flag.Bool("headless", false, "Disable interactive dashboard and emit structured JSON logs")
+	showIdentity := flag.Bool("show-device-id", false, "Print the persistent Device ID and exit")
+	flag.Parse()
+	store, err := localstate.Open(*dataDir)
+	if err != nil {
+		return fmt.Errorf("open agent state: %w", err)
+	}
+	defer store.Close()
+	if *showIdentity {
+		fmt.Println(store.DeviceID())
+		return nil
+	}
+	if !*dryRun && !spooler.Supported() {
+		return fmt.Errorf("physical printing requires Windows; use -dry-run on this platform")
+	}
 	settings, err := cfg.LoadSettings()
 	if err != nil {
-		log.Fatalf("load settings: %v", err)
+		return err
 	}
-	log.Printf("Startup OK | Merchant: %s | Printer: %s | Width: %d | Offsite: %d", settings.NameMerchant, settings.PrinterName, settings.PaperWidth, settings.Offsite)
-
-	sub, err := mqttclient.NewSubscriberFromEnv()
+	if settings.PaperWidth < 10 || settings.PaperWidth > 200 {
+		return fmt.Errorf("PAPER_WIDTH must be between 10 and 200")
+	}
+	printer := spooler.Printer{Name: settings.PrinterName, PaperWidth: settings.PaperWidth, DryRun: *dryRun}
+	hostname, _ := os.Hostname()
+	pair := pairing.New(nil, pairing.CodeRequest{DeviceID: store.DeviceID(), DeviceName: *deviceName, Hostname: hostname, AppVersion: version})
+	interactive := !*headless && ui.Interactive(os.Stdin, os.Stdout)
+	runtime := monitor.New(monitor.Info{
+		DeviceName: *deviceName, DeviceID: store.DeviceID(), ClientID: "gmv-printer-" + store.DeviceID(), Version: version,
+		BrokerURL: options.BrokerURL, Topic: "gmv/printer/" + store.DeviceID() + "/print", LogPath: filepath.Join(*dataDir, "logs", "agent.log"),
+		PrinterStatus: printer.Status(), PairingStatus: string(pair.Snapshot().Status), DryRun: *dryRun, Legacy: options.AllowLegacy,
+	}, len(store.Pending()), []string{options.Password})
+	logging := monitor.LogOptions{Directory: filepath.Join(*dataDir, "logs")}
+	if !interactive {
+		logging.Output = os.Stderr
+	}
+	logger, err := monitor.NewLogger(runtime, logging)
 	if err != nil {
-		log.Fatalf("mqtt connect: %v", err)
+		return fmt.Errorf("initialize agent logs: %w", err)
 	}
-	defer sub.Disconnect()
-
-	topic := settings.TopicPrefix + settings.IDMerchant
-	var uc application.InvoiceUseCase = application.PrintInvoiceUseCase{PaperWidth: settings.PaperWidth}
-
-	err = sub.Subscribe(topic, func(msg []byte) {
-		log.Printf("MQTT received | topic=%s | bytes=%d", topic, len(msg))
-		log.Printf("MQTT payload: %s", string(msg))
-		var payload domain.Payload
-		if err := json.Unmarshal(msg, &payload); err != nil {
-			log.Println("parse payload:", err)
-			return
+	originalOutput, originalFlags := log.Writer(), log.Flags()
+	log.SetOutput(logger)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(originalOutput)
+		log.SetFlags(originalFlags)
+		if err := logger.Close(); runErr == nil {
+			runErr = err
 		}
-		log.Printf("Parsed payload | order=%s | merchant=%s", payload.NoOrder, payload.MerchantName)
-		p, err := printer.Open(settings.PrinterName)
+	}()
+	printer.Observer = runtime
+	processor := application.NewJobProcessor(store, printer, store.DeviceID(), options.AllowLegacy)
+	processor.SetObserver(runtime)
+	mqttAgent, err := mqttclient.New(mqttclient.Config{
+		BrokerURL: options.BrokerURL, Username: options.Username, Password: options.Password,
+		DeviceID: store.DeviceID(), DeviceName: *deviceName, AppVersion: version,
+		HeartbeatInterval: options.HeartbeatInterval, RootCAs: options.RootCAs, PrinterStatus: printer.Status, DryRun: *dryRun,
+		Observer: runtime,
+	}, store, processor.Accept)
+	if err != nil {
+		return err
+	}
+	log.Printf("Print Agent started | device_name=%q | device_id=%s | dry_run=%t | printer_status=%s | pairing_status=%s", *deviceName, store.DeviceID(), *dryRun, printer.Status(), pair.Snapshot().Status)
+	log.Printf("Print subscription: gmv/printer/%s/print", store.DeviceID())
+	mode := "Production"
+	if *dryRun {
+		mode = "Dry Run; no physical printing"
+	}
+	runtime.Log("info", "Print Agent started · "+mode)
+	if options.AllowLegacy {
+		runtime.Log("warn", "Legacy compatibility enabled")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	controls := &agentControls{mqtt: mqttAgent, monitor: runtime, cancel: cancel}
+	done := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		err := runServices(ctx, controls.Shutdown, processor.Run, mqttAgent.Run)
 		if err != nil {
-			log.Println("open printer:", err)
-			return
+			runtime.Log("error", fmt.Sprintf("Print Agent stopped: %v", err))
 		}
-		defer p.Close()
-		log.Printf("Printer opened | name=%s", settings.PrinterName)
-		if err = p.StartRawDocument("Receipt"); err != nil {
-			log.Println("StartRawDocument:", err)
-			return
+		result <- err
+		close(done)
+	}()
+	if interactive {
+		uiCtx, stopUI := context.WithCancel(context.Background())
+		defer stopUI()
+		uiErr := ui.Run(ui.New(uiCtx, runtime, controls, done))
+		controls.Shutdown()
+		<-done
+		serviceErr := <-result
+		if serviceErr != nil {
+			return serviceErr
 		}
-		log.Println("StartRawDocument OK")
-		ep := escpos.NewEscposPrinter(p)
-		if err = uc.Execute(ep, payload); err != nil {
-			log.Println("print:", err)
-		}
-		log.Println("Image printed, performing cut")
-		ep.Cut()
-		if err = ep.PrintAndFlush(); err != nil {
-			log.Println("flush:", err)
-		}
-		log.Println("Flush OK")
-		if err = p.EndDocument(); err != nil {
-			log.Println("EndDocument:", err)
-		}
-		log.Println(strings.TrimSpace("Pencetakan Selesai"))
-	})
-	if err != nil {
-		log.Fatalf("mqtt subscribe: %v", err)
+		return uiErr
 	}
-	log.Printf("MQTT subscribe OK | topic=%s", topic)
-	broker := os.Getenv("MQTT_BROKER_URL")
-	if broker == "" {
-		host := os.Getenv("MQTT_HOST")
-		if host == "" {
-			host = "localhost"
-		}
-		port := os.Getenv("MQTT_PORT")
-		if port == "" {
-			port = "1883"
-		}
-		broker = "tcp://" + host + ":" + port
+	<-done
+	return <-result
+}
+
+type agentControls struct {
+	mqtt    interface{ Reconnect() }
+	monitor *monitor.Monitor
+	cancel  context.CancelFunc
+	once    sync.Once
+}
+
+func (c *agentControls) Reconnect() { c.mqtt.Reconnect() }
+func (c *agentControls) Shutdown() {
+	c.once.Do(func() { c.monitor.Emit(domain.RuntimeEvent{Kind: domain.ServiceStopping}); c.cancel() })
+}
+
+// Service ownership remains outside the UI. Both workers finish before state/logs close.
+func runServices(ctx context.Context, shutdown func(), runners ...func(context.Context) error) error {
+	results := make(chan error, 2)
+	for _, run := range runners {
+		go func() { results <- run(ctx) }()
 	}
-	log.Printf("Client ready | Broker: %s | Topic: %s | Printer: %s", broker, topic, settings.PrinterName)
-	select {}
+	var first error
+	select {
+	case <-ctx.Done():
+	case first = <-results:
+		shutdown()
+		second := <-results
+		if first == nil {
+			first = second
+		}
+		return first
+	}
+	shutdown()
+	for i := 0; i < 2; i++ {
+		if err := <-results; first == nil {
+			first = err
+		}
+	}
+	return first
 }

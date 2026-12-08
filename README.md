@@ -1,146 +1,240 @@
-# Go Thermal Printer (ESC/POS) — EPSON TM-U220
+# GMV Print Agent — EPSON TM-U220
 
-A Go application for printing receipts and images to thermal printers using ESC/POS. The architecture follows Domain-Driven Design (DDD) and Clean Architecture. Input data is received via MQTT, with configuration loaded from environment variables and a fallback to `setting.xml`.
+A Go Print Agent with a realtime terminal dashboard that receives GMV invoice jobs over MQTT and submits the existing ESC/POS receipt layout to a Windows printer. Each installation has a persistent UUID, its own MQTT subscription, a serial print queue and durable job deduplication. The invoice layout and ESC/POS encoder are preserved.
 
-Tested with an EPSON TM-U220 printer on Windows.
+Physical printing uses the existing Windows printer library, previously tested with the EPSON TM-U220. macOS and Linux support builds, dry-run rendering and automated tests. The TUI uses Bubble Tea v2 and Lip Gloss v2; a headless mode supports services and redirected output. There is no desktop GUI or system tray.
 
-## Features
+## Requirements
 
-- ESC/POS text and image printing (8-dot mode), compatible with the TM-U220
-- Image scaling and padding for narrow receipt paper
-- MQTT subscriptions for receiving JSON payloads and printing immediately
-- A simple `.env` loader with no external dependencies
-- Configuration fallback to `setting.xml` for compatibility with the legacy application
-- Structured logging at startup and when MQTT messages arrive
-
-## Project Structure
-
-```
-cmd/printer/               Application entrypoint
-application/               Use cases (PrintInvoiceUseCase)
-domain/                    Entities and business utilities (formatting, wrapping)
-infrastructure/escpos/     ESC/POS encoder and driver (Windows printer)
-infrastructure/mqttclient/ MQTT client (Paho)
-infrastructure/config/     .env and setting.xml loaders
-```
-
-## Prerequisites
-
-- Go `1.24.8` or later (see `go.mod`)
-- Windows with the printer installed in Control Panel (tested with the EPSON TM-U220)
-- An accessible MQTT broker
+- Go `1.24.8` or later to build.
+- Windows with the printer installed for physical printing.
+- A WSS MQTT broker with username/password authentication. Default: `wss://mqtt-gmv.rancangapp.com:443/mqtt`.
+- A writable local configuration directory for identity, queued invoices, job history and pending acknowledgements.
 
 ## Configuration
 
-Place a `.env` file in the repository root. See `.env.example` for a complete example.
+Copy `.env.example` to `.env` and supply your MQTT credentials and Windows printer name. Credentials must never be committed. The local `.env` and executable files are ignored by Git.
 
-Key variables:
-
-- `MQTT_BROKER_URL` or `MQTT_HOST` + `MQTT_PORT`
-- `MQTT_USERNAME` + `MQTT_PASSWORD` or `MQTT_AUTH_USERNAME` + `MQTT_AUTH_PASSWORD`
-- `MQTT_TOPIC_PREFIX` and `ID_MERCHANT`, or `MQTT_TOPIC` directly
-- `PRINTER_NAME`, for example: `EPSON TM-U220 Receipt`
-- `PAPER_WIDTH`, default: `42`
-- `OFFSITE`, horizontal padding, default: `8`
-
-Optional `setting.xml` in the working directory:
-```
-<root>
-  <id_merchant>...</id_merchant>
-  <name_merchant>...</name_merchant>
-  <printer_name>EPSON TM-U220 Receipt</printer_name>
-  <size>42</size>
-  <offsite>8</offsite>
-</root>
-```
-Environment variables override the values in this file.
-
-## Running
-
-Build on Windows:
-```
-go build ./cmd/printer
-```
-Run the executable. After successful initialization, the terminal displays:
-```
-Client ready | Broker: tcp://<host>:<port> | Topic: <topic> | Printer: <printer>
+```dotenv
+MQTT_BROKER_URL=wss://mqtt-gmv.rancangapp.com:443/mqtt
+MQTT_USERNAME=your-device-username
+MQTT_PASSWORD=your-device-password
+PRINTER_NAME=EPSON TM-U220 Receipt
+PAPER_WIDTH=42
+DEVICE_NAME=PC-KASIR-01
+HEARTBEAT_INTERVAL=15s
+DRY_RUN=false
+ALLOW_LEGACY_PAYLOAD=true
+AGENT_DATA_DIR=
 ```
 
-When an MQTT message arrives, the following logs appear:
+| Setting | Behavior |
+| --- | --- |
+| `AGENT_DATA_DIR` | Empty uses the OS user's configuration directory plus `GMVPrintAgent` |
+| `DEVICE_NAME` | Display name; defaults to hostname and is independent of Device ID |
+| `HEARTBEAT_INTERVAL` | Default `15s`; accepted range `1s` to `1h` |
+| `DRY_RUN` | Renders the invoice without opening a physical printer; default false |
+| `ALLOW_LEGACY_PAYLOAD` | Default true during migration; false requires job routing metadata |
+| `MQTT_CREDENTIAL_TARGET` | Optional Windows Generic Credential name; overrides other credential sources |
+| `MQTT_PASSWORD_FILE` | Optional protected password file; overrides environment password |
+| `MQTT_CA_FILE` | Optional PEM file adding trusted CAs; certificate verification stays enabled |
+| `PAPER_WIDTH` | Existing receipt width; default `42`, allowed range 10–200 |
+
+The existing `MQTT_AUTH_USERNAME`/`MQTT_AUTH_PASSWORD` aliases and XML settings loader remain available. Environment settings take precedence over values loaded from `setting.xml`. The existing loader searches embedded configuration, `.env` in the working directory, `.env` beside the executable, then `%APPDATA%/MidasPrinter/.env` and `%ProgramData%/MidasPrinter/.env`; later files override earlier ones. Use a dedicated application folder and remove stale overrides when migrating. Explicit command-line data directory, device name and dry-run flags override their loaded settings.
+
+`MQTT_HOST`, `MQTT_PORT`, `MQTT_CLIENT_ID`, `MQTT_TOPIC` and `MQTT_TOPIC_PREFIX` no longer select transport, identity or routing. Migrate old configurations to the WSS URL above. Plaintext `tcp://` and `ws://` URLs are rejected.
+
+On Windows, prefer an existing Generic Credential in Windows Credential Manager: set its target name as `MQTT_CREDENTIAL_TARGET`, its username as the MQTT username, and its password as the MQTT password. The agent reads the stored credential but does not provision it. Leave plaintext password variables empty when using this option. Non-Windows dry-run tests can use environment credentials or a protected password file. The agent never logs passwords or complete invoice payloads.
+
+## Identity and local storage
+
+The first launch generates a UUID and saves it in `state.json` inside the data directory. Restarting the application or computer preserves the ID. The MQTT Client ID is always `gmv-printer-{device_id}`. Distribute the binary, not the data directory: copying state to another computer also copies its identity. The default directory is per OS user; installations run under different users have separate identities.
+
+Examples of default data directories:
+
+- Windows: `%APPDATA%\GMVPrintAgent`
+- macOS: `~/Library/Application Support/GMVPrintAgent`
+- Linux: `${XDG_CONFIG_HOME:-~/.config}/GMVPrintAgent`
+
+The directory also stores invoice data, job status and the acknowledgement outbox. Protect it with filesystem permissions and retain it across upgrades. Do not delete or edit it to resolve a connection issue: deleting it loses both identity and deduplication history. A process lock prevents simultaneous agents from sharing the same directory. Corrupt state causes startup to fail rather than silently reset identity/history.
+
+Display or initialize the Device ID without connecting to MQTT or printing:
+
+```bash
+go run -mod=vendor ./cmd/printer -show-device-id
 ```
-MQTT received | topic=<topic> | bytes=<len>
-MQTT payload: { ...json... }
-Parsed payload | order=<no_order> | merchant=<merchant_name>
-Printer opened | name=<printer_name>
-StartRawDocument OK
-Image printed, performing cut
-Flush OK
-Pencetakan Selesai
+
+Use the same `-data-dir` option when inspecting a custom installation, and stop any agent currently using that directory first. Copy the command's UUID output when registering the device with future backend tooling.
+
+## Building and running on Windows
+
+```powershell
+go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
+.\valas-print-midas.exe
 ```
 
-## Payload Format
+An interactive terminal opens the realtime dashboard. It shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. Printer status remains `unknown` until a future integration can verify its actual condition. Pairing currently reports `unavailable` and does not prevent printing. Press **Q** or **Ctrl+C** for graceful shutdown; the dashboard remains visible while active workers finish.
 
-The application expects JSON in the following format (abbreviated):
+## Terminal dashboard and headless mode
+
+Existing commands keep their behavior, with an interactive dashboard enabled by default when stdin and stdout are TTYs:
+
+```bash
+# Interactive production mode (Windows physical printer)
+go run -mod=vendor ./cmd/printer
+
+# Interactive dry-run mode (including macOS)
+go run -mod=vendor ./cmd/printer -dry-run
+
+# Explicit headless mode
+go run -mod=vendor ./cmd/printer -headless
+
+# Headless dry-run mode for local tests
+go run -mod=vendor ./cmd/printer -dry-run -headless
 ```
-{
-  "merchant_name": "Midas xchange",
-  "no_order": "FB202511147464",
-  "tanggal": "2025-11-14",
-  "detail_order": [ ... ],
-  "logo": "https://.../logo.png",
-  "header": { "title": "INVOICE PEMBELIAN", ... },
-  "footer": { "note_id": "...", "note_en": "..." }
-}
-```
-The entrypoint currently calls the image test use case (`ExecuteTestImage`), which only prints the image from `logo`. To print a complete receipt, update the handler to call `Execute` in `cmd/printer/main.go`.
 
-## Image Tuning
+Redirected input/output, system services and `TERM=dumb` automatically select headless mode. No terminal escape sequences are emitted in headless mode; logs are JSON on stderr. The existing `-show-device-id` command still prints only the UUID and exits.
 
-- Adjust the image width in `application/print_invoice.go` at the `PrintImageURLScaled(payload.Logo, 200)` call. A safe range for the TM-U220 is `160–220` dots.
-- Adjust left and right padding in `infrastructure/escpos/printer.go` through `addHorizontalPadding`.
+| Key | Action |
+| --- | --- |
+| `R` | Request MQTT reconnect through the existing supervisor |
+| `D` | Open full device details, statuses and log-file location |
+| `L` | Open the latest detailed logs without stopping MQTT or printing |
+| `Esc` / `B` | Return to the dashboard |
+| `↑` / `↓`, `J` / `K` | Scroll the current view |
+| `PgUp` / `PgDn`, `Home` / `End` | Page through long views; End resumes log following |
+| `Q` / `Ctrl+C` | Request graceful shutdown |
 
-## Troubleshooting
+The operational dashboard puts the current print state beside concise device status, with a short Device ID and four numeric cards: Received, Pending, Processed (or Simulated in dry-run mode), and Failed. Full identity, MQTT connection details, QoS/TLS, reconnect attempts, legacy mode and duplicate counts are available under **D**. Main status distinguishes preparing an invoice, sending it to the printer, unverified spooler submission, simulation and failures. Failed/uncertain outcomes stay visible until new processing begins; recent submission/simulation messages return to waiting after ten seconds.
 
-- Random characters when printing images: use 8-dot mode `ESC * 1` (the default); avoid 24-dot mode on the TM-U220.
-- Clipped images: reduce `maxWidth` or increase horizontal padding (`OFFSITE`).
-- `No connection could be made ... [::1]:1883`: ensure `MQTT_HOST`/`MQTT_BROKER_URL` is loaded from the environment. Use `.env` and ensure the loader is active.
-- `open printer` fails: ensure `PRINTER_NAME` exactly matches the name in Control Panel.
+Wide terminals use aligned panels; narrow terminals stack them with scrolling and two statistic columns. Header and shortcuts stay visible without padding large screens with blank space. Status labels use text plus green (connected/submitted), yellow (warning/reconnecting/dry-run), red (disconnected/failure) and gray (unknown/unavailable). Routine heartbeats update the timestamp without adding activity rows. Recent Activity shows at most five simple summaries, newest first, with fewer rows on short terminals; detailed logs retain at most 200 entries in memory.
 
-## Building with a Custom Executable Name
+Statistics describe the current process run: Received counts newly accepted unique jobs, Duplicate counts deduplicated deliveries, Processed counts completed processing attempts, and Failed includes uncertain outcomes requiring reconciliation. Pending reflects the durable queue and includes recovered jobs from earlier runs. Dry-run completions are labelled simulations with no physical printing. A spooler `submitted` outcome is displayed separately from verified physical success; the current adapter cannot verify physical output.
 
-- Clone the repository: `git clone https://cicd-gitlab-ee.telkomsel.co.id/homelte/ms/device/go-printer-termal.git`
-- Enter the directory: `cd go-printer-termal`
-- Build: `go build -o valas-print-midas.exe ./cmd/printer`
+Both interactive and headless modes write detailed JSON logs to `<data-dir>/logs/agent.log`. Files rotate at 2 MiB with three backups (`agent.log.1` through `.3`). Logging is asynchronous with a bounded queue: slow disks or output consumers cannot block the MQTT handler or print worker through logging. Under overload, logs may be dropped while service state/counters continue to update; the dashboard displays the drop count. Configured passwords, credential fields and terminal control characters are redacted/sanitized before logging. Invoice payloads and pairing codes are never sent to the UI/logging layer.
+
+See [the terminal dashboard design and implementation notes](docs/terminal-dashboard.md) for architecture and validation details.
 
 ## Building for Windows from macOS
 
-Both Intel and Apple Silicon Macs can build a Windows 64-bit (`amd64`) executable. Use Go `1.24.8` or later as specified in `go.mod`, then run the following command from the repository root:
+Both Intel and Apple Silicon Macs can build a Windows 64-bit executable:
 
 ```bash
-GOOS=windows GOARCH=amd64 go build -o valas-print-midas.exe ./cmd/printer
+GOOS=windows GOARCH=amd64 go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 ```
 
-Copy `valas-print-midas.exe` and your configured `.env` file into the same folder on the Windows computer. Ensure the printer is installed and `PRINTER_NAME` matches its Windows printer name. Run the executable from that folder using PowerShell:
+Copy the executable and configured `.env` into the same folder on the Windows cashier computer. Install the printer and make `PRINTER_NAME` match its Windows name. Start it from that folder using PowerShell:
 
 ```powershell
 .\valas-print-midas.exe
 ```
 
-To build with the `.env` configuration embedded in the executable, run this script from the repository root on your Mac:
+A native macOS build is also available for dry-run testing:
 
 ```bash
-sh scripts/build_with_secrets.sh .env
+go build -mod=vendor -o printer ./cmd/printer
+./printer -dry-run
 ```
 
-The script produces `clientMidasPrinter.exe` targeting Windows `amd64`. This executable contains the configuration and credentials from `.env`; distribute it only to authorized parties.
+Physical printing on macOS/Linux is not implemented. Startup requires `-dry-run` or `DRY_RUN=true` on those platforms. The Windows spooler adapter is excluded from their builds, while the invoice renderer and MQTT lifecycle remain available.
 
-### macOS Limitations
+For legacy deployments, `sh scripts/build_with_secrets.sh .env` still produces `clientMidasPrinter.exe` with embedded configuration. This embeds credentials in the binary; prefer runtime configuration and Windows Credential Manager for new installations. Never embed or distribute an existing `state.json` or a shared device data directory.
 
-The application currently cannot be built or run as a native macOS application. The `github.com/alexbrainman/printer` library depends on Windows printing APIs. Running `go build ./cmd/printer` on a Mac without targeting Windows produces a `build constraints exclude all Go files` error for `golang.org/x/sys/windows`. Printing directly from macOS requires an additional driver implementation, for example through CUPS.
+## MQTT jobs and device monitoring
 
-## Security
+| Topic | Agent action |
+| --- | --- |
+| `gmv/printer/{device_id}/print` | Subscribe at QoS 1, exact device topic only |
+| `gmv/printer/{device_id}/ack` | Publish durable processing results at QoS 1 |
+| `gmv/printer/{device_id}/status` | Publish retained online/offline status, including an offline LWT |
+| `gmv/printer/{device_id}/heartbeat` | Publish device information every 15 seconds by default |
 
-- Do not commit a `.env` file containing credentials. Use `.env.example` as a reference.
+Use a new unique `job_id` for every intentional print, the correct target `device_id`, `action: "print"`, and the complete existing invoice under `payload`. Flat invoice fields alongside the routing metadata are also accepted. A command containing only an invoice reference cannot print until an invoice-fetch service exists. Publishers must use QoS 1 and retain=false.
+
+```json
+{
+  "job_id": "550e8400-e29b-41d4-a716-446655440001",
+  "device_id": "550e8400-e29b-41d4-a716-446655440000",
+  "invoice_id": "INV-001",
+  "action": "print",
+  "created_at": "2026-12-08T08:00:00Z",
+  "payload": {
+    "merchant_name": "Garuda Multi Valasindo",
+    "no_order": "INV-001",
+    "tanggal": "2026-12-08",
+    "detail_order": [],
+    "header": {"title": "INVOICE PEMBELIAN"}
+  }
+}
+```
+
+Jobs run serially. Identity, queue, deduplication history and outgoing acknowledgements survive restarts. A repeated job ID never triggers a reprint. Restarting during `processing` produces `uncertain` and requires manual reconciliation. Windows spooler acceptance produces `submitted`, not verified physical `success`. Offline startup and lost connections use bounded exponential retries; reconnect restores the subscription. Laravel must remain the authoritative queue because MQTT clean sessions do not preserve commands sent while the agent is offline.
+
+During migration, metadata-free legacy invoices are accepted on the new device topic with `ALLOW_LEGACY_PAYLOAD=true`. Their canonical JSON hash is used for deduplication; identical legacy payloads cannot be intentionally reprinted without adopting an explicit new job ID. Merchant-based subscriptions are removed.
+
+See [the MQTT contract](docs/mqtt-contract.md) for validation limits, all acknowledgement statuses, retained-message behavior, reconnect timing and broker ACL expectations. See [the pairing contract and Laravel follow-up work](docs/pairing-contract.md) for the prepared interface and future backend integration. No pairing API is called and no local pairing code is generated.
+
+## Testing two independent agents safely
+
+Use two terminals and separate temporary data directories. Ensure both agents run in dry-run mode. They can share broker credentials during migration, while receiving different persistent UUIDs and subscriptions.
+
+Terminal A:
+
+```bash
+go run -mod=vendor ./cmd/printer -dry-run -data-dir /tmp/gmv-agent-a -device-name TEST-KASIR-A
+```
+
+Terminal B:
+
+```bash
+go run -mod=vendor ./cmd/printer -dry-run -data-dir /tmp/gmv-agent-b -device-name TEST-KASIR-B
+```
+
+On Windows, use `-data-dir "$env:TEMP\gmv-agent-a"` and `-data-dir "$env:TEMP\gmv-agent-b"`. The flags take precedence over `AGENT_DATA_DIR` in `.env`.
+
+1. Copy each Device ID from its startup log. Both should reach MQTT online using different subscriptions.
+2. In a WSS-capable MQTT test client, use the configured broker credentials, subscribe to each device's status/heartbeat/ack topics, and publish the sample command to A's `/print` topic after replacing `device_id` with A's UUID. Use QoS 1 and retain=false. A should report `received`, `processing`, then `submitted` with a **DRY RUN** message. B must not process the job.
+3. Publish the exact same command again. A should report `duplicate` without another rendering/submission. Stop and restart A with the same directory and repeat; deduplication must still hold.
+4. Send A's command to B's `/print` topic. B must reject its mismatched Device ID. Try an invalid action and a retained replay; neither may print.
+5. Interrupt network access, then restore it. Each agent should remain running and reconnect/resubscribe automatically. Verify periodic heartbeats, retained online status and offline status after Ctrl+C. Abruptly terminating an agent tests the broker's LWT after connection-loss detection.
+
+Automated tests use temporary state, mock printers and an in-process TLS/WebSocket MQTT peer. They do not load the project's `.env`, contact production MQTT or access a physical printer:
+
+```bash
+go test -mod=vendor -race ./...
+go vet -mod=vendor ./...
+GOOS=windows GOARCH=amd64 go build -mod=vendor -o /tmp/gmv-print-agent.exe ./cmd/printer
+```
+
+These tests cover identity persistence/isolation, process locks, queued payload recovery, durable deduplication/outbox, crash recovery, payload rejection, serialized processing, spool outcome semantics, WSS certificate verification, two-device routing, reconnect/resubscribe, heartbeat/backlog behavior, offline startup, graceful status and pairing state. Actual Windows printer output, Windows Credential Manager and production broker behavior require deployment validation.
+
+## Project structure
+
+```text
+cmd/printer/                    Console startup and graceful shutdown
+application/                    Existing invoice renderer and durable job worker
+application/pairing/            Future backend interface and pairing state
+domain/                         Existing invoice types and job/acknowledgement models
+infrastructure/config/          Environment/XML and agent configuration
+infrastructure/credentials/     Windows Credential Manager reader
+infrastructure/escpos/          Portable ESC/POS encoder and image loading
+infrastructure/localstate/      Persistent UUID, job history/outbox and OS process lock
+infrastructure/mqttclient/      Verified WSS lifecycle, device subscription and monitoring
+infrastructure/spooler/         Windows spool submission and portable dry-run renderer
+internal/monitor/               Runtime events, bounded state and rotating JSON logs
+internal/ui/                    Responsive Bubble Tea/Lip Gloss dashboard and controls
+docs/                           Architecture, MQTT contract and pairing contract
+```
+
+## Troubleshooting
+
+- Connection retries: verify the WSS URL, `/mqtt` path, credentials, certificate trust and reachability of port 443. Raw TCP port 1883 configuration is no longer accepted.
+- No MQTT online log: verify that the account's ACL grants QoS 1 subscription to this exact device's `/print` topic; online is published only after subscription confirmation.
+- Cannot lock data directory: another process is using the same installation. Choose a separate data directory for another agent; stale lock files are harmless because the OS releases the actual lock on process exit.
+- Corrupt/unwritable state: stop and inspect the data directory or restore a consistent backup; do not discard history and automatically retry possibly submitted jobs.
+- `uncertain` outcome: inspect the printer/spooler and the invoice before issuing an intentional new job ID.
+- `open printer` failure: ensure `PRINTER_NAME` exactly matches the installed Windows printer name.
+- Clipped images: adjust the existing `PrintImageURLScaled` target width in `application/print_invoice.go`; the default is 200 dots. No invoice layout changes are included in this refactor.
 
 ## License
 

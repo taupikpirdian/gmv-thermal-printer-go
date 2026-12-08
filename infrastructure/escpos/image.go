@@ -2,6 +2,8 @@ package escpos
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"image"
 	"image/draw"
 	"image/jpeg"
@@ -9,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"time"
 )
 
 func convertToRaster(img image.Image) []byte {
@@ -63,36 +66,49 @@ func convertToBitImage(img image.Image) []byte {
 }
 
 func resizeToWidth(src image.Image, targetWidth int) image.Image {
-    if targetWidth <= 0 {
-        return src
-    }
-    b := src.Bounds()
-    w := b.Dx()
-    h := b.Dy()
-    if targetWidth >= w {
-        return src
-    }
-    targetHeight := int(float64(h) * float64(targetWidth) / float64(w))
-    dst := image.NewGray(image.Rect(0, 0, targetWidth, targetHeight))
-    for y := 0; y < targetHeight; y++ {
-        sy := int(float64(y) * float64(h) / float64(targetHeight))
-        for x := 0; x < targetWidth; x++ {
-            sx := int(float64(x) * float64(w) / float64(targetWidth))
-            dst.Set(x, y, src.At(sx, sy))
-        }
-    }
-    return dst
+	if targetWidth <= 0 {
+		return src
+	}
+	b := src.Bounds()
+	w := b.Dx()
+	h := b.Dy()
+	if targetWidth >= w {
+		return src
+	}
+	targetHeight := int(float64(h) * float64(targetWidth) / float64(w))
+	dst := image.NewGray(image.Rect(0, 0, targetWidth, targetHeight))
+	for y := 0; y < targetHeight; y++ {
+		sy := int(float64(y) * float64(h) / float64(targetHeight))
+		for x := 0; x < targetWidth; x++ {
+			sx := int(float64(x) * float64(w) / float64(targetWidth))
+			dst.Set(x, y, src.At(sx, sy))
+		}
+	}
+	return dst
 }
 
 func loadImage(url string) (image.Image, error) {
-	resp, err := http.Get(url)
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Get(url)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("logo request returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > 4*1024*1024 {
+		return nil, errors.New("logo exceeds 4 MiB")
+	}
+	dimensions, _, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if dimensions.Width <= 0 || dimensions.Height <= 0 || int64(dimensions.Width)*int64(dimensions.Height) > 4*1024*1024 {
+		return nil, errors.New("logo dimensions exceed 4 megapixels")
 	}
 	r := bytes.NewReader(body)
 	img, format, err := image.Decode(r)
