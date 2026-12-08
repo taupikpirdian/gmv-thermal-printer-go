@@ -235,6 +235,12 @@ func (m *Monitor) Emit(e domain.RuntimeEvent) {
 		level = "warn"
 		message = "Graceful shutdown requested; waiting for services"
 	case domain.PrinterChanged:
+		if e.PrinterName != "" && e.PrinterName != s.PrinterSettings.PrinterName {
+			break
+		}
+		if s.Printer == clean(e.Value) {
+			break
+		}
 		s.Printer = clean(e.Value)
 		message = "Printer status changed"
 	case domain.PairingChanged:
@@ -302,6 +308,9 @@ func (m *Monitor) DropLog() { m.mu.Lock(); defer m.mu.Unlock(); m.state.DroppedL
 func (m *Monitor) SetPrinterSettings(settings domain.PrinterSettings, saved bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.state.PrinterSettings.PrinterName != "" && m.state.PrinterSettings.PrinterName != settings.PrinterName {
+		m.state.Printer = "unknown"
+	}
 	m.state.PrinterSettings = settings
 	m.state.PrinterSettingsSaved = saved
 	m.notify()

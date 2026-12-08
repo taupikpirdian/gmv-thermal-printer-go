@@ -42,7 +42,9 @@ func TestPrinterSettingsFormEditsAndSavesWithoutDashboardShortcuts(t *testing.T)
 	if m.page != printerSettingsPage {
 		t.Fatal("P did not open settings")
 	}
-	editValue(m, "TM-U220IIB")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 	if c.shutdowns != 0 {
 		t.Fatal("editing printer name triggered Quit")
@@ -67,7 +69,9 @@ func TestPrinterSettingsFormEditsAndSavesWithoutDashboardShortcuts(t *testing.T)
 func TestSettingsCancelAndValidationDoNotChangeActiveProfile(t *testing.T) {
 	m, c := settingsModel()
 	original := c.profile
-	editValue(m, "Another printer")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.page != dashboardPage || c.profile != original || c.saves != 0 {
 		t.Fatal("Esc did not discard changes")
@@ -123,12 +127,76 @@ func TestShortSettingsViewKeepsFocusedFieldVisible(t *testing.T) {
 	}
 }
 
-func TestDashboardShowsPrinterNameAndKeepsTuningInDetails(t *testing.T){
- m,source,_:=testModel();source.SetPrinterSettings(domain.PrinterSettings{PrinterName:"TM-U220IIB",PaperWidth:48,Offsite:8},true);m.Update(changedMsg{});m.Update(tea.WindowSizeMsg{Width:120,Height:40})
- dashboard:=ansi.Strip(m.View().Content)
- if !strings.Contains(dashboard,"Printer name: TM-U220IIB"){t.Fatal("selected printer is missing from Device Status")}
- if strings.Contains(dashboard,"Paper width")||strings.Contains(dashboard,"OFFSITE"){t.Fatal("printer tuning leaked into main dashboard")}
- m.Update(tea.KeyPressMsg{Code:'d',Text:"d"});m.Update(tea.KeyPressMsg{Code:tea.KeyEnd})
- details:=ansi.Strip(m.View().Content)
- for _,want:=range []string{"Paper width (characters): 48","OFFSITE (stored only): 8"}{if !strings.Contains(details,want){t.Fatalf("details missing %q",want)}}
+func TestPrinterDropdownListsOnlySupportedNamesAndRejectsFreeText(t *testing.T) {
+	m, _ := settingsModel()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := ansi.Strip(m.View().Content)
+	for _, name := range []string{"EPSON TM-U220 Receipt", "TM-U220IIB"} {
+		if !strings.Contains(view, name) {
+			t.Fatalf("dropdown missing %q", name)
+		}
+	}
+	m.Update(tea.PasteMsg{Content: "Unsupported printer"})
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if m.printerForm.values[0] != "EPSON TM-U220 Receipt" {
+		t.Fatal("printer name allowed free text")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if m.page != printerSettingsPage || m.printerForm.values[0] != "EPSON TM-U220 Receipt" {
+		t.Fatal("Esc should close dropdown without selecting or leaving settings")
+	}
+}
+
+func TestPrinterDropdownPreservesSavedSelectionAndRequiresSupportedChoice(t *testing.T) {
+	m, c := settingsModel()
+	c.profile.PrinterName = "TM-U220IIB"
+	m.openPrinterSettings()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.printerForm.values[0] != "TM-U220IIB" {
+		t.Fatal("saved selection changed on opening dropdown")
+	}
+	c.profile.PrinterName = "Legacy printer"
+	m.openPrinterSettings()
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if cmd != nil || c.saves != 0 || !m.printerForm.failed {
+		t.Fatal("unsupported printer should require explicit selection before saving")
+	}
+}
+
+func TestPrinterDropdownKeepsSelectionVisibleOnShortTerminal(t *testing.T) {
+	m, _ := settingsModel()
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 15})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if !strings.Contains(ansi.Strip(m.View().Content), "TM-U220IIB") {
+		t.Fatal("highlighted printer option hidden on short terminal")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.printerForm.active != 1 || m.printerForm.printerOpen || m.printerForm.values[0] != "TM-U220IIB" {
+		t.Fatal("Tab did not commit the highlighted choice and advance to paper width")
+	}
+}
+
+func TestDashboardShowsPrinterNameAndKeepsTuningInDetails(t *testing.T) {
+	m, source, _ := testModel()
+	source.SetPrinterSettings(domain.PrinterSettings{PrinterName: "TM-U220IIB", PaperWidth: 48, Offsite: 8}, true)
+	m.Update(changedMsg{})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	dashboard := ansi.Strip(m.View().Content)
+	if !strings.Contains(dashboard, "Printer name: TM-U220IIB") {
+		t.Fatal("selected printer is missing from Device Status")
+	}
+	if strings.Contains(dashboard, "Paper width") || strings.Contains(dashboard, "OFFSITE") {
+		t.Fatal("printer tuning leaked into main dashboard")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
+	details := ansi.Strip(m.View().Content)
+	for _, want := range []string{"Paper width (characters): 48", "OFFSITE (stored only): 8"} {
+		if !strings.Contains(details, want) {
+			t.Fatalf("details missing %q", want)
+		}
+	}
 }

@@ -34,6 +34,7 @@ type RuntimeEvent struct {
 	Value        string
 	BrowserCount int
 	CheckedAt    time.Time
+	PrinterName  string
 }
 
 // RuntimeObserver must update bounded memory only and must not wait for consumers.

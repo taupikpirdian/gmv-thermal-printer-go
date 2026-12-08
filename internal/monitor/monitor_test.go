@@ -27,6 +27,24 @@ func TestActualConnectionAndSubscriptionAreSeparate(t *testing.T) {
 	}
 }
 
+func TestChangingPrinterDiscardsPreviousStatusAndLateObservations(t *testing.T) {
+	m := New(Info{}, 0, nil)
+	m.SetPrinterSettings(domain.PrinterSettings{PrinterName: "EPSON TM-U220 Receipt"}, true)
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "EPSON TM-U220 Receipt", Value: "offline"})
+	if m.Snapshot().Printer != "offline" {
+		t.Fatal("selected printer status not applied")
+	}
+	m.SetPrinterSettings(domain.PrinterSettings{PrinterName: "TM-U220IIB"}, true)
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "EPSON TM-U220 Receipt", Value: "printing"})
+	if m.Snapshot().Printer != "unknown" {
+		t.Fatal("previous printer observation applied to new printer")
+	}
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "TM-U220IIB", Value: "paper_out"})
+	if m.Snapshot().Printer != "paper_out" {
+		t.Fatal("new printer status not applied")
+	}
+}
+
 func TestConcurrentJobCountersAndNonblockingNotifications(t *testing.T) {
 	m := New(Info{DryRun: true}, 2, nil)
 	var wg sync.WaitGroup

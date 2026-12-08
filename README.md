@@ -77,7 +77,7 @@ go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 .\valas-print-midas.exe
 ```
 
-An interactive terminal opens the realtime dashboard. It shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. Printer status remains `unknown` until a future integration can verify its actual condition. With `WEB_URL` and `PRINTER_AGENT_API_KEY` configured, pairing is checked at startup and every 30 seconds. The dashboard shows paired/unpaired and the number of paired browsers; failures mark the last count stale. Without both settings, pairing reports `unavailable`. Pairing does not prevent printing. Press **Q** or **Ctrl+C** for graceful shutdown; the dashboard remains visible while active workers finish.
+An interactive terminal opens the realtime dashboard. It shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. On Windows, Printer status follows the selected printer’s spooler/driver status; it is checked at startup and every five seconds. Dry run and unsupported platforms keep `unknown`. With `WEB_URL` and `PRINTER_AGENT_API_KEY` configured, pairing is checked at startup and every 30 seconds. The dashboard shows paired/unpaired and the number of paired browsers; failures mark the last count stale. Without both settings, pairing reports `unavailable`. Pairing does not prevent printing. Press **Q** or **Ctrl+C** for graceful shutdown; the dashboard remains visible while active workers finish.
 
 ## Terminal dashboard and headless mode
 
@@ -123,12 +123,12 @@ See [the terminal dashboard design and implementation notes](docs/terminal-dashb
 ## Local printer settings
 
 1. Open the dashboard and press **P**.
-2. Enter the exact Windows printer name, for example `EPSON TM-U220 Receipt` or the installed name of the TM-U220IIB.
+2. On Printer name, press **Enter** to open the dropdown, choose **EPSON TM-U220 Receipt** or **TM-U220IIB** with **↑/↓**, then press **Enter** to confirm. These are the only two choices; the Windows queue must use the selected name.
 3. Set paper width in **character columns**, usually `42` (valid range 10–200). This is not a millimeter measurement.
 4. Enter the legacy `OFFSITE` value, usually `8` (valid range 0–200). It is saved for compatibility but is **not currently applied by the renderer**; saving it does not change invoice padding/layout.
-5. Use **Tab** or **↑/↓** to change fields, **Ctrl+U** to clear a field, and **Enter** on the last field or **Ctrl+S** to save. **Esc** discards unsaved edits and returns to the dashboard.
+5. Use **Tab / Shift+Tab** to change fields, **Ctrl+U** to clear a numeric field, and **Enter** on the last field or **Ctrl+S** to save. **Esc** closes an open dropdown without applying its highlighted choice; when the dropdown is closed, Esc discards unsaved edits and returns to the dashboard. A previously saved custom name is preserved until explicitly changed, but the form requires one of the two supported names before saving.
 
-The printer name is displayed in **DEVICE STATUS**. Paper width, OFFSITE and the profile source are shown under **D — Details**. A successful save applies to subsequent print calls; an invoice already rendering/submitting keeps its captured settings. No restart is required. Configuring a name does not verify physical printer readiness: its status remains `unknown` until real detection is implemented.
+The printer name is displayed in **DEVICE STATUS**. Paper width, OFFSITE and the profile source are shown under **D — Details**. A successful save applies to subsequent print calls; an invoice already rendering/submitting keeps its captured settings. No restart is required. Saving a name triggers a status lookup for that Windows printer. Status comes from the spooler/driver and does not verify physical paper output.
 
 Settings are stored in `printer_settings` inside the existing `<data-dir>/state.json`, alongside the unchanged UUID/job history/outbox. They survive restarts and are independent for each cashier/data directory. Configure once in interactive mode before running the same installation headlessly. Defaults before the first save are `EPSON TM-U220 Receipt`, `42`, and `8`, with legacy env/XML fallback support.
 
@@ -252,6 +252,7 @@ docs/                           Architecture, MQTT contract and pairing contract
 - Cannot lock data directory: another process is using the same installation. Choose a separate data directory for another agent; stale lock files are harmless because the OS releases the actual lock on process exit.
 - Corrupt/unwritable state: stop and inspect the data directory or restore a consistent backup; do not discard history and automatically retry possibly submitted jobs.
 - `uncertain` outcome: inspect the printer/spooler and the invoice before issuing an intentional new job ID.
+- Printer status: `not_installed` means the configured name was not found; `access_denied` means Windows denied access; `offline`, `paper_out`, `paper_jam`, and `cover_open` reflect reported driver conditions. `idle (spooler)` only means no status flag was reported. See [printer status details](docs/printer-status.md).
 - `open printer` failure: open **P** and ensure the saved printer name exactly matches the installed Windows printer name.
 - Clipped images: adjust the existing `PrintImageURLScaled` target width in `application/print_invoice.go`; the default is 200 dots. No invoice layout changes are included in this refactor.
 

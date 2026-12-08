@@ -67,7 +67,8 @@ func run() (runErr error) {
 		return fmt.Errorf("load printer settings: %w", err)
 	}
 	defer printerSettings.Close()
-	printer := spooler.ManagedPrinter{Settings: printerSettings, DryRun: *dryRun}
+	printerStatus := spooler.NewStatusMonitor(printerSettings, *dryRun)
+	printer := spooler.ManagedPrinter{Settings: printerSettings, DryRun: *dryRun, StatusSource: printerStatus}
 	hostname, _ := os.Hostname()
 	pairingStatus := "unavailable"
 	var pairingBackend pairing.BrowserBackend
@@ -105,6 +106,7 @@ func run() (runErr error) {
 		}
 	}()
 	printer.Observer = runtime
+	printerStatus.Observer = runtime
 	processor := application.NewJobProcessor(store, printer, store.DeviceID(), options.AllowLegacy)
 	processor.SetObserver(runtime)
 	mqttAgent, err := mqttclient.New(mqttclient.Config{
@@ -128,11 +130,11 @@ func run() (runErr error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	controls := &agentControls{mqtt: mqttAgent, pairing: pairingPoller, monitor: runtime, cancel: cancel, printerSettings: printerSettings}
+	controls := &agentControls{mqtt: mqttAgent, pairing: pairingPoller, printerStatus: printerStatus, monitor: runtime, cancel: cancel, printerSettings: printerSettings}
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
-		err := runServices(ctx, controls.Shutdown, processor.Run, mqttAgent.Run, pairingPoller.Run)
+		err := runServices(ctx, controls.Shutdown, processor.Run, mqttAgent.Run, pairingPoller.Run, printerStatus.Run)
 		if err != nil {
 			runtime.Log("error", fmt.Sprintf("Print Agent stopped: %v", err))
 		}
@@ -158,6 +160,7 @@ func run() (runErr error) {
 type agentControls struct {
 	mqtt            interface{ Reconnect() }
 	pairing         interface{ Refresh() }
+	printerStatus   interface{ Refresh() }
 	monitor         *monitor.Monitor
 	cancel          context.CancelFunc
 	once            sync.Once
@@ -169,12 +172,18 @@ func (c *agentControls) Reconnect() {
 	if c.pairing != nil {
 		c.pairing.Refresh()
 	}
+	if c.printerStatus != nil {
+		c.printerStatus.Refresh()
+	}
 }
 func (c *agentControls) PrinterSettings() domain.PrinterSettings { return c.printerSettings.Current() }
 func (c *agentControls) SavePrinterSettings(settings domain.PrinterSettings) error {
 	if err := c.printerSettings.Save(settings); err != nil {
 		if errors.Is(err, domain.ErrCommitUncertain) {
 			c.monitor.SetPrinterSettings(c.printerSettings.Current(), true)
+			if c.printerStatus != nil {
+				c.printerStatus.Refresh()
+			}
 			c.monitor.Log("warn", "Printer settings applied; local save durability is unconfirmed. Verify after restart.")
 			return err
 		}
@@ -182,6 +191,9 @@ func (c *agentControls) SavePrinterSettings(settings domain.PrinterSettings) err
 		return err
 	}
 	c.monitor.SetPrinterSettings(c.printerSettings.Current(), true)
+	if c.printerStatus != nil {
+		c.printerStatus.Refresh()
+	}
 	c.monitor.Log("info", "Printer settings saved locally; new jobs use the updated profile")
 	return nil
 }

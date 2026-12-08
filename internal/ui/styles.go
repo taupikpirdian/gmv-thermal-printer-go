@@ -27,11 +27,11 @@ func status(text string) string {
 	switch strings.ToLower(text) {
 	case "connected", "active", "online", "ready", "paired", "success":
 		return good.Render(text)
-	case "loading...", "connecting", "reconnecting", "reconnecting...", "stopping", "dry run", "enabled", "code_ready":
+	case "loading...", "connecting", "reconnecting", "reconnecting...", "stopping", "dry run", "enabled", "code_ready", "printing", "busy", "paused", "initializing", "waiting", "manual_feed", "power_save", "toner_low":
 		return warning.Render(text)
-	case "disconnected", "offline", "failed", "error", "uncertain":
+	case "disconnected", "offline", "failed", "error", "uncertain", "paper_out", "paper_jam", "cover_open", "not_installed", "access_denied":
 		return bad.Render(text)
-	case "unknown", "unavailable", "inactive", "unpaired", "disabled", "never":
+	case "unknown", "unavailable", "inactive", "unpaired", "disabled", "never", "idle (spooler)":
 		return muted.Render(text)
 	}
 	return text

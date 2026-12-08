@@ -22,12 +22,32 @@ type printerForm struct {
 	saving, failed bool
 	warning        bool
 	message        string
+	printerOpen    bool
+	printerChoice  int
 }
 type printerSavedMsg struct{ err error }
 
 const printerSettingsCaption = "Save locally. New jobs use the saved settings."
 
 var printerFieldLabels = [3]string{"Printer name", "Paper width (character columns)", "OFFSITE / legacy padding"}
+
+var supportedPrinters = [2]string{"EPSON TM-U220 Receipt", "TM-U220IIB"}
+
+func supportedPrinterIndex(name string) (int, bool) {
+	for i, option := range supportedPrinters {
+		if name == option {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (f *printerForm) selectPrinter() {
+	f.values[0] = supportedPrinters[f.printerChoice]
+	f.printerOpen = false
+	f.message = ""
+	f.failed, f.warning = false, false
+}
 
 func (m *Model) openPrinterSettings() {
 	controls, ok := m.controls.(PrinterSettingsControls)
@@ -36,13 +56,14 @@ func (m *Model) openPrinterSettings() {
 	}
 	profile := controls.PrinterSettings()
 	m.printerForm = printerForm{values: [3]string{profile.PrinterName, strconv.Itoa(profile.PaperWidth), strconv.Itoa(profile.Offsite)}, cursor: len([]rune(profile.PrinterName))}
+	m.printerForm.printerChoice, _ = supportedPrinterIndex(profile.PrinterName)
 	m.page = printerSettingsPage
 	m.scroll = 0
 	m.ensurePrinterFieldVisible()
 }
 func (m *Model) insertPrinterText(text string) {
 	form := &m.printerForm
-	if form.saving {
+	if form.saving || form.active == 0 {
 		return
 	}
 	var cleaned []rune
@@ -71,6 +92,11 @@ func (m *Model) insertPrinterText(text string) {
 func (m *Model) savePrinterForm() tea.Cmd {
 	form := &m.printerForm
 	if form.saving {
+		return nil
+	}
+	if _, ok := supportedPrinterIndex(form.values[0]); !ok {
+		form.failed = true
+		form.message = "Choose EPSON TM-U220 Receipt or TM-U220IIB from the printer list."
 		return nil
 	}
 	width, err := strconv.Atoi(strings.TrimSpace(form.values[1]))
@@ -115,6 +141,38 @@ func (m *Model) printerKey(key tea.KeyPressMsg) tea.Cmd {
 	}
 	if form.saving {
 		return nil
+	}
+	if form.active == 0 {
+		if form.printerOpen {
+			switch command {
+			case "up", "left":
+				form.printerChoice = (form.printerChoice + len(supportedPrinters) - 1) % len(supportedPrinters)
+				return nil
+			case "down", "right":
+				form.printerChoice = (form.printerChoice + 1) % len(supportedPrinters)
+				return nil
+			case "enter", "space", " ":
+				form.selectPrinter()
+				return nil
+			case "esc":
+				form.printerOpen = false
+				return nil
+			case "tab", "shift+tab", "ctrl+s":
+				form.selectPrinter()
+			default:
+				return nil
+			}
+		} else {
+			switch command {
+			case "enter", "space", " ", "up", "down":
+				form.printerChoice, _ = supportedPrinterIndex(form.values[0])
+				form.printerOpen = true
+				return nil
+			case "esc", "tab", "shift+tab", "ctrl+s":
+			default:
+				return nil
+			}
+		}
 	}
 	value := []rune(form.values[form.active])
 	switch command {
@@ -177,6 +235,9 @@ func (m *Model) ensurePrinterFieldVisible() {
 		line += count(printerFieldLabels[i]) + 2
 	}
 	line += count(printerFieldLabels[m.printerForm.active])
+	if m.printerForm.active == 0 && m.printerForm.printerOpen {
+		line += 1 + m.printerForm.printerChoice
+	}
 	if line >= m.scroll+m.bodyHeight() {
 		m.scroll = max(0, line-m.bodyHeight()+2)
 	}
@@ -196,7 +257,10 @@ func (m *Model) printerSettingsView() []string {
 		}
 		body = append(body, ansi.Truncate(labelStyle.Render(label), usable, "…"))
 		value := form.values[i]
-		if i == form.active {
+		if i == 0 {
+			value += " ▾"
+		}
+		if i == form.active && i > 0 {
 			runes := []rune(value)
 			start := 0
 			for start < form.cursor && ansi.StringWidth(string(runes[start:form.cursor])) >= max(1, usable-4) {
@@ -209,7 +273,17 @@ func (m *Model) printerSettingsView() []string {
 			rest := min(len(runes), form.cursor+1)
 			value = string(runes[start:form.cursor]) + lipgloss.NewStyle().Reverse(true).Render(cursor) + string(runes[rest:])
 		}
-		body = append(body, ansi.Truncate("› "+value, usable, "…"), "")
+		body = append(body, ansi.Truncate("› "+value, usable, "…"))
+		if i == 0 && form.printerOpen {
+			for choice, name := range supportedPrinters {
+				option := "    " + name
+				if choice == form.printerChoice {
+					option = bold.Render("  > " + name)
+				}
+				body = append(body, ansi.Truncate(option, usable, "…"))
+			}
+		}
+		body = append(body, "")
 	}
 	body = append(body, muted.Render("Paper width is not measured in millimeters."), muted.Render("OFFSITE is stored only; the current renderer does not apply it."), "")
 	if form.message != "" {
@@ -221,6 +295,6 @@ func (m *Model) printerSettingsView() []string {
 		}
 		body = append(body, style.Render(form.message), "")
 	}
-	body = append(body, "Tab / ↑↓ Next field · Ctrl+U Clear", "Enter Next / Save · Ctrl+S Save · Esc Cancel")
+	body = append(body, "Printer: Enter Open / Select · ↑↓ Choose", "Tab Next field · Ctrl+U Clear number", "Ctrl+S Save · Esc Close list / Cancel")
 	return strings.Split(card("PRINTER SETTINGS", body, width), "\n")
 }

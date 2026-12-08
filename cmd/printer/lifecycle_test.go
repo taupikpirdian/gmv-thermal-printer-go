@@ -17,10 +17,14 @@ func (c *refreshCounter) Refresh() { c.calls++ }
 
 func TestReconnectAlsoRefreshesPairing(t *testing.T) {
 	mqtt, pairing := &reconnectCounter{}, &refreshCounter{}
-	controls := agentControls{mqtt: mqtt, pairing: pairing}
+	printerStatus := &refreshCounter{}
+	controls := agentControls{mqtt: mqtt, pairing: pairing, printerStatus: printerStatus}
 	controls.Reconnect()
 	if mqtt.calls != 1 || pairing.calls != 1 {
 		t.Fatal("Reconnect must trigger MQTT and device pairing")
+	}
+	if printerStatus.calls != 1 {
+		t.Fatal("Reconnect must also refresh printer status")
 	}
 }
 
