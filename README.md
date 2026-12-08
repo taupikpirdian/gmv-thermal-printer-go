@@ -29,6 +29,8 @@ AGENT_DATA_DIR=
 
 | Setting | Behavior |
 | --- | --- |
+| `WEB_URL` | Website base URL for browser pairing checks; e.g. `http://localhost:8000` locally or HTTPS in production; configure together with the API key |
+| `PRINTER_AGENT_API_KEY` | Bearer API key matching the backend; never logged; empty with WEB_URL disables pairing checks |
 | `APP_VERSION` | Application version shown in the dashboard, logs, heartbeat and pairing metadata; default `v1.0.0` |
 | `AGENT_DATA_DIR` | Empty uses the OS user's configuration directory plus `GMVPrintAgent` |
 | `DEVICE_NAME` | Display name; defaults to hostname and is independent of Device ID |
@@ -75,7 +77,7 @@ go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 .\valas-print-midas.exe
 ```
 
-An interactive terminal opens the realtime dashboard. It shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. Printer status remains `unknown` until a future integration can verify its actual condition. Pairing currently reports `unavailable` and does not prevent printing. Press **Q** or **Ctrl+C** for graceful shutdown; the dashboard remains visible while active workers finish.
+An interactive terminal opens the realtime dashboard. It shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. Printer status remains `unknown` until a future integration can verify its actual condition. With `WEB_URL` and `PRINTER_AGENT_API_KEY` configured, pairing is checked at startup and every 30 seconds. The dashboard shows paired/unpaired and the number of paired browsers; failures mark the last count stale. Without both settings, pairing reports `unavailable`. Pairing does not prevent printing. Press **Q** or **Ctrl+C** for graceful shutdown; the dashboard remains visible while active workers finish.
 
 ## Terminal dashboard and headless mode
 
@@ -114,7 +116,7 @@ Wide terminals use aligned panels; narrow terminals stack them with scrolling an
 
 Statistics describe the current process run: Received counts newly accepted unique jobs, Duplicate counts deduplicated deliveries, Processed counts completed processing attempts, and Failed includes uncertain outcomes requiring reconciliation. Pending reflects the durable queue and includes recovered jobs from earlier runs. Dry-run completions are labelled simulations with no physical printing. A spooler `submitted` outcome is displayed separately from verified physical success; the current adapter cannot verify physical output.
 
-Both interactive and headless modes write detailed JSON logs to `<data-dir>/logs/agent.log`. Files rotate at 2 MiB with three backups (`agent.log.1` through `.3`). Logging is asynchronous with a bounded queue: slow disks or output consumers cannot block the MQTT handler or print worker through logging. Under overload, logs may be dropped while service state/counters continue to update; the dashboard displays the drop count. Configured passwords, credential fields and terminal control characters are redacted/sanitized before logging. Invoice payloads and pairing codes are never sent to the UI/logging layer.
+Both interactive and headless modes write detailed JSON logs to `<data-dir>/logs/agent.log`. Files rotate at 2 MiB with three backups (`agent.log.1` through `.3`). Logging is asynchronous with a bounded queue: slow disks or output consumers cannot block the MQTT handler or print worker through logging. Under overload, logs may be dropped while service state/counters continue to update; the dashboard displays the drop count. Configured passwords, credential fields and terminal control characters are redacted/sanitized before logging. Full incoming print payloads are recorded in detailed logs with credentials redacted. Pairing codes and configured API keys are never logged.
 
 See [the terminal dashboard design and implementation notes](docs/terminal-dashboard.md) for architecture and validation details.
 
@@ -189,7 +191,7 @@ Jobs run serially. Identity, queue, deduplication history and outgoing acknowled
 
 During migration, metadata-free legacy invoices are accepted on the new device topic with `ALLOW_LEGACY_PAYLOAD=true`. Their canonical JSON hash is used for deduplication; identical legacy payloads cannot be intentionally reprinted without adopting an explicit new job ID. Merchant-based subscriptions are removed.
 
-See [the MQTT contract](docs/mqtt-contract.md) for validation limits, all acknowledgement statuses, retained-message behavior, reconnect timing and broker ACL expectations. See [the pairing contract and Laravel follow-up work](docs/pairing-contract.md) for the prepared interface and future backend integration. No pairing API is called and no local pairing code is generated.
+See [the MQTT contract](docs/mqtt-contract.md) for validation limits, all acknowledgement statuses, retained-message behavior, reconnect timing and broker ACL expectations. See [the browser pairing API contract](docs/pairing-contract.md) for the single GET endpoint used to retrieve the paired browser count. No local pairing code is generated.
 
 ## Testing two independent agents safely
 
@@ -256,3 +258,14 @@ docs/                           Architecture, MQTT contract and pairing contract
 ## License
 
 Use this project as needed. If you plan to publish it, add a license of your choice.
+
+### Browser pairing configuration
+
+Set these values in the agent `.env`, using the same API key configured in the backend:
+
+```dotenv
+WEB_URL=http://localhost:8000
+PRINTER_AGENT_API_KEY=your-backend-api-key
+```
+
+`WEB_URL` is the website base URL, without `/api/v1`; a deployment subdirectory is preserved. HTTPS is required except for HTTP on localhost/loopback during development. Both values must be set together; leave both empty to disable API polling. Restart the agent after changing them. Checks use the agent's persistent Device ID and run independently of MQTT and the print worker, including dry runs. Successful responses update `Paired browsers`; Details shows the backend's last check time. On 401/403, polling stops until credentials are corrected and the agent restarts. On 429, the next check respects `Retry-After`; other failures retry after 30 seconds. Failures retain the previous count as stale and never imply zero browsers.

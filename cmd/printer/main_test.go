@@ -6,6 +6,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +32,7 @@ func TestCLIIdentityAndGracefulShutdown(t *testing.T) {
 	var env []string
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		if strings.HasPrefix(key, "MQTT_") || strings.HasPrefix(key, "AGENT_") || key == "HEARTBEAT_INTERVAL" || key == "DRY_RUN" || key == "ALLOW_LEGACY_PAYLOAD" || key == "APPDATA" || key == "ProgramData" {
+		if strings.HasPrefix(key, "MQTT_") || strings.HasPrefix(key, "AGENT_") || key == "WEB_URL" || key == "PRINTER_AGENT_API_KEY" || key == "HEARTBEAT_INTERVAL" || key == "DRY_RUN" || key == "ALLOW_LEGACY_PAYLOAD" || key == "APPDATA" || key == "ProgramData" {
 			continue
 		}
 		env = append(env, v)
@@ -52,6 +55,14 @@ func TestCLIIdentityAndGracefulShutdown(t *testing.T) {
 	if identity("a") != first || identity("b") == first {
 		t.Fatal("installation identity was not persistent and distinct")
 	}
+	pairingAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/printer/agents/"+first+"/browser-pairings" || r.Header.Get("Authorization") != "Bearer cli-private-api-key" {
+			t.Error("CLI sent incorrect pairing identity or authorization")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"device_id":%q,"browser_count":3,"checked_at":"2026-12-08T14:00:00+00:00"}`, first)
+	}))
+	defer pairingAPI.Close()
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("MQTT_BROKER_URL=wss://127.0.0.1:1/mqtt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +74,9 @@ func TestCLIIdentityAndGracefulShutdown(t *testing.T) {
 		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Dir = root
 		cmd.Env = env
+		if explicit {
+			cmd.Env = append(append([]string(nil), env...), "WEB_URL="+pairingAPI.URL, "PRINTER_AGENT_API_KEY=cli-private-api-key")
+		}
 		stderr, err := cmd.StderrPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -77,6 +91,21 @@ func TestCLIIdentityAndGracefulShutdown(t *testing.T) {
 		}
 		if !json.Valid([]byte(scanner.Text())) {
 			t.Fatal("non-TTY startup did not use structured JSON")
+		}
+		if explicit {
+			found := false
+			for scanner.Scan() {
+				if !json.Valid(scanner.Bytes()) || strings.Contains(scanner.Text(), "cli-private-api-key") {
+					t.Fatal("unsafe CLI log output")
+				}
+				if strings.Contains(scanner.Text(), "Browser pairing checked") && strings.Contains(scanner.Text(), "browser_count=3") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatal("CLI never reported pairing API count")
+			}
 		}
 		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Fatal(err)

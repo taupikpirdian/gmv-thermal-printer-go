@@ -2,6 +2,33 @@ package config
 
 import "testing"
 
+func TestPairingAPIEnvironment(t *testing.T) {
+	t.Setenv("WEB_URL", "https://gmv.example.test")
+	t.Setenv("PRINTER_AGENT_API_KEY", "agent-private-key")
+	c, err := LoadAgentConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.WebURL != "https://gmv.example.test" || c.PrinterAgentAPIKey != "agent-private-key" {
+		t.Fatal("pairing configuration ignored")
+	}
+	for _, tc := range []struct {
+		url, key string
+		valid    bool
+	}{
+		{"", "", true}, {"https://gmv.example.test", "", false}, {"", "key", false},
+		{"http://gmv.example.test", "key", false}, {"http://127.0.0.1:8080", "key", true},
+		{"https://user:password@gmv.example.test", "key", false}, {"https://gmv.example.test?token=x", "key", false},
+		{"https://gmv.example.test", "key\nInjected", false},
+	} {
+		t.Setenv("WEB_URL", tc.url)
+		t.Setenv("PRINTER_AGENT_API_KEY", tc.key)
+		if _, err := LoadAgentConfig(); (err == nil) != tc.valid {
+			t.Fatalf("URL %q: unexpected validity: %v", tc.url, err)
+		}
+	}
+}
+
 func TestApplicationVersionComesFromEnvironment(t *testing.T) {
 	for _, key := range []string{"MQTT_CREDENTIAL_TARGET", "MQTT_PASSWORD_FILE", "MQTT_CA_FILE", "HEARTBEAT_INTERVAL", "DRY_RUN", "ALLOW_LEGACY_PAYLOAD"} {
 		t.Setenv(key, "")

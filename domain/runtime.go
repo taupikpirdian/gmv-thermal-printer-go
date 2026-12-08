@@ -6,30 +6,34 @@ import "time"
 type RuntimeKind string
 
 const (
-	MQTTConnecting   RuntimeKind = "mqtt_connecting"
-	MQTTConnected    RuntimeKind = "mqtt_connected"
-	MQTTSubscribed   RuntimeKind = "mqtt_subscribed"
-	MQTTDisconnected RuntimeKind = "mqtt_disconnected"
-	MQTTReconnecting RuntimeKind = "mqtt_reconnecting"
-	HeartbeatSent    RuntimeKind = "heartbeat_sent"
-	JobAccepted      RuntimeKind = "job_accepted"
-	JobStarted       RuntimeKind = "job_started"
-	JobSubmitting    RuntimeKind = "job_submitting"
-	JobFinished      RuntimeKind = "job_finished"
-	JobDuplicated    RuntimeKind = "job_duplicated"
-	CommandReceived  RuntimeKind = "command_received"
-	CommandRejected  RuntimeKind = "command_rejected"
-	ServiceStopping  RuntimeKind = "service_stopping"
-	PrinterChanged   RuntimeKind = "printer_changed"
-	PairingChanged   RuntimeKind = "pairing_changed"
+	MQTTConnecting     RuntimeKind = "mqtt_connecting"
+	MQTTConnected      RuntimeKind = "mqtt_connected"
+	MQTTSubscribed     RuntimeKind = "mqtt_subscribed"
+	MQTTDisconnected   RuntimeKind = "mqtt_disconnected"
+	MQTTReconnecting   RuntimeKind = "mqtt_reconnecting"
+	HeartbeatSent      RuntimeKind = "heartbeat_sent"
+	JobAccepted        RuntimeKind = "job_accepted"
+	JobStarted         RuntimeKind = "job_started"
+	JobSubmitting      RuntimeKind = "job_submitting"
+	JobFinished        RuntimeKind = "job_finished"
+	JobDuplicated      RuntimeKind = "job_duplicated"
+	CommandReceived    RuntimeKind = "command_received"
+	CommandRejected    RuntimeKind = "command_rejected"
+	ServiceStopping    RuntimeKind = "service_stopping"
+	PrinterChanged     RuntimeKind = "printer_changed"
+	PairingChanged     RuntimeKind = "pairing_changed"
+	PairingChecked     RuntimeKind = "pairing_checked"
+	PairingCheckFailed RuntimeKind = "pairing_check_failed"
 )
 
 type RuntimeEvent struct {
-	Kind   RuntimeKind
-	At     time.Time
-	Status JobStatus
-	JobID  string
-	Value  string
+	Kind         RuntimeKind
+	At           time.Time
+	Status       JobStatus
+	JobID        string
+	Value        string
+	BrowserCount int
+	CheckedAt    time.Time
 }
 
 // RuntimeObserver must update bounded memory only and must not wait for consumers.

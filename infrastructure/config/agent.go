@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"other/go-printer-termal/infrastructure/credentials"
+	"other/go-printer-termal/infrastructure/pairingapi"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -19,12 +20,18 @@ type AgentConfig struct {
 	DryRun, AllowLegacy                                bool
 	RootCAs                                            *x509.CertPool
 	AppVersion                                         string
+	WebURL, PrinterAgentAPIKey                         string
 }
 
 var versionPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
 
 func LoadAgentConfig() (AgentConfig, error) {
 	c := AgentConfig{DataDir: os.Getenv("AGENT_DATA_DIR"), DeviceName: os.Getenv("DEVICE_NAME"), BrokerURL: os.Getenv("MQTT_BROKER_URL"), HeartbeatInterval: 15 * time.Second, AllowLegacy: true}
+	c.WebURL = strings.TrimSpace(os.Getenv("WEB_URL"))
+	c.PrinterAgentAPIKey = os.Getenv("PRINTER_AGENT_API_KEY")
+	if err := pairingapi.ValidateConfig(c.WebURL, c.PrinterAgentAPIKey); err != nil {
+		return c, err
+	}
 	c.AppVersion = strings.TrimSpace(os.Getenv("APP_VERSION"))
 	if c.AppVersion == "" {
 		c.AppVersion = "v1.0.0"

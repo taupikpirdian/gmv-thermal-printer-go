@@ -14,6 +14,7 @@ import (
 	cfg "other/go-printer-termal/infrastructure/config"
 	"other/go-printer-termal/infrastructure/localstate"
 	"other/go-printer-termal/infrastructure/mqttclient"
+	"other/go-printer-termal/infrastructure/pairingapi"
 	"other/go-printer-termal/infrastructure/spooler"
 	"path/filepath"
 	"sync"
@@ -68,13 +69,22 @@ func run() (runErr error) {
 	defer printerSettings.Close()
 	printer := spooler.ManagedPrinter{Settings: printerSettings, DryRun: *dryRun}
 	hostname, _ := os.Hostname()
-	pair := pairing.New(nil, pairing.CodeRequest{DeviceID: store.DeviceID(), DeviceName: *deviceName, Hostname: hostname, AppVersion: version})
+	pairingStatus := "unavailable"
+	var pairingBackend pairing.BrowserBackend
+	if options.WebURL != "" {
+		pairingBackend, err = pairingapi.New(options.WebURL, options.PrinterAgentAPIKey, nil)
+		if err != nil {
+			return err
+		}
+		pairingStatus = "checking"
+	}
 	interactive := !*headless && ui.Interactive(os.Stdin, os.Stdout)
 	runtime := monitor.New(monitor.Info{
 		DeviceName: *deviceName, DeviceID: store.DeviceID(), ClientID: "gmv-printer-" + store.DeviceID(), Version: version, Hostname: hostname,
 		BrokerURL: options.BrokerURL, Topic: "gmv/printer/" + store.DeviceID() + "/print", LogPath: filepath.Join(*dataDir, "logs", "agent.log"),
-		PrinterStatus: printer.Status(), PairingStatus: string(pair.Snapshot().Status), DryRun: *dryRun, Legacy: options.AllowLegacy,
-	}, len(store.Pending()), []string{options.Password})
+		PrinterStatus: printer.Status(), PairingStatus: pairingStatus, DryRun: *dryRun, Legacy: options.AllowLegacy,
+	}, len(store.Pending()), []string{options.Password, options.PrinterAgentAPIKey})
+	pairingPoller := &pairing.BrowserPoller{DeviceID: store.DeviceID(), Backend: pairingBackend, Observer: runtime}
 	runtime.SetPrinterSettings(printerSettings.Current(), printerSettings.Saved())
 	logging := monitor.LogOptions{Directory: filepath.Join(*dataDir, "logs")}
 	if !interactive {
@@ -106,7 +116,7 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
-	log.Printf("Print Agent started | version=%s | device_name=%q | device_id=%s | dry_run=%t | printer_status=%s | pairing_status=%s", version, *deviceName, store.DeviceID(), *dryRun, printer.Status(), pair.Snapshot().Status)
+	log.Printf("Print Agent started | version=%s | device_name=%q | device_id=%s | dry_run=%t | printer_status=%s | pairing_status=%s", version, *deviceName, store.DeviceID(), *dryRun, printer.Status(), pairingStatus)
 	log.Printf("Print subscription: gmv/printer/%s/print", store.DeviceID())
 	mode := "Production"
 	if *dryRun {
@@ -122,7 +132,7 @@ func run() (runErr error) {
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
-		err := runServices(ctx, controls.Shutdown, processor.Run, mqttAgent.Run)
+		err := runServices(ctx, controls.Shutdown, processor.Run, mqttAgent.Run, pairingPoller.Run)
 		if err != nil {
 			runtime.Log("error", fmt.Sprintf("Print Agent stopped: %v", err))
 		}
@@ -175,7 +185,7 @@ func (c *agentControls) Shutdown() {
 
 // Service ownership remains outside the UI. Both workers finish before state/logs close.
 func runServices(ctx context.Context, shutdown func(), runners ...func(context.Context) error) error {
-	results := make(chan error, 2)
+	results := make(chan error, len(runners))
 	for _, run := range runners {
 		go func() { results <- run(ctx) }()
 	}
@@ -184,14 +194,15 @@ func runServices(ctx context.Context, shutdown func(), runners ...func(context.C
 	case <-ctx.Done():
 	case first = <-results:
 		shutdown()
-		second := <-results
-		if first == nil {
-			first = second
+		for i := 1; i < len(runners); i++ {
+			if err := <-results; first == nil {
+				first = err
+			}
 		}
 		return first
 	}
 	shutdown()
-	for i := 0; i < 2; i++ {
+	for i := 0; i < len(runners); i++ {
 		if err := <-results; first == nil {
 			first = err
 		}

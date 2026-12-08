@@ -2,6 +2,7 @@
 package monitor
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -32,22 +33,25 @@ type Entry struct {
 	Message   string    `json:"message"`
 }
 type Snapshot struct {
-	Info                 Info
-	StartedAt            time.Time
-	MQTT, Subscription   string
-	Printer, Pairing     string
-	LastHeartbeat        time.Time
-	ReconnectAttempts    uint64
-	Stats                Statistics
-	Activity, Logs       []Entry
-	DroppedLogs          uint64
-	Stopping             bool
-	HasConnected         bool
-	PrintPhase           domain.RuntimeKind
-	PrintStatus          domain.JobStatus
-	PrintUpdatedAt       time.Time
-	PrinterSettings      domain.PrinterSettings
-	PrinterSettingsSaved bool
+	Info                       Info
+	StartedAt                  time.Time
+	MQTT, Subscription         string
+	Printer, Pairing           string
+	PairedBrowsers             int
+	PairingKnown, PairingStale bool
+	PairingCheckedAt           time.Time
+	LastHeartbeat              time.Time
+	ReconnectAttempts          uint64
+	Stats                      Statistics
+	Activity, Logs             []Entry
+	DroppedLogs                uint64
+	Stopping                   bool
+	HasConnected               bool
+	PrintPhase                 domain.RuntimeKind
+	PrintStatus                domain.JobStatus
+	PrintUpdatedAt             time.Time
+	PrinterSettings            domain.PrinterSettings
+	PrinterSettingsSaved       bool
 }
 
 func (s Snapshot) Overall() string {
@@ -236,6 +240,23 @@ func (m *Monitor) Emit(e domain.RuntimeEvent) {
 	case domain.PairingChanged:
 		s.Pairing = clean(e.Value)
 		message = "Pairing status changed"
+	case domain.PairingChecked:
+		changed := !s.PairingKnown || s.PairingStale || s.PairedBrowsers != e.BrowserCount
+		s.Pairing = "unpaired"
+		if e.BrowserCount > 0 {
+			s.Pairing = "paired"
+		}
+		s.PairedBrowsers, s.PairingCheckedAt = e.BrowserCount, e.CheckedAt
+		s.PairingKnown, s.PairingStale = true, false
+		if changed {
+			message = fmt.Sprintf("Browser pairing checked | status=%s | browser_count=%d | checked_at=%s", s.Pairing, e.BrowserCount, e.CheckedAt.Format(time.RFC3339))
+		}
+	case domain.PairingCheckFailed:
+		s.Pairing, s.PairingStale = "error", true
+		level, message = "warn", clean(e.Value)
+		if message == "" {
+			message = "Pairing check failed"
+		}
 	}
 	if message != "" {
 		summary := message

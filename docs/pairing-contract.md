@@ -1,6 +1,6 @@
 # Kontrak API Jumlah Browser yang Ter-pairing ke Agent
 
-Status: **usulan untuk implementasi backend Laravel**. API dan pemanggilannya dari agent belum diimplementasikan.
+Status: backend sudah tersedia menurut konfirmasi tim backend; pemanggilan API dari agent sudah diintegrasikan. Pengujian integrasi lokal memakai server HTTP/TLS uji sesuai kontrak ini.
 
 Tujuan: agent mengetahui berapa browser yang masih ter-pairing ke dirinya. Cukup satu endpoint baca; proses pairing browser dilakukan oleh website yang menyimpan asosiasi browser–agent.
 
@@ -12,7 +12,7 @@ Authorization: Bearer <agent_api_token>
 Accept: application/json
 ```
 
-Path parameter `device_id` wajib UUID dan diisi dengan Device ID persisten milik agent. Tidak ada request body atau query parameter. Backend menghitung browser yang ter-pairing berdasarkan `device_id` pada path, lalu memverifikasi bahwa token berhak mengakses device tersebut. Gunakan HTTPS; token API agent terpisah dari kredensial MQTT. Penerbitan token mengikuti mekanisme provisioning backend.
+Path parameter `device_id` wajib UUID dan diisi dengan Device ID persisten milik agent. Tidak ada request body atau query parameter. Backend menghitung browser yang ter-pairing berdasarkan `device_id` pada path dan memvalidasi Bearer token menggunakan `PRINTER_AGENT_API_KEY`. Isi key yang sama di backend dan agent. Key API terpisah dari kredensial MQTT. Implementasi backend saat ini menggunakan shared key; pembatasan key per device bukan jaminan dari konfigurasi ini. Gunakan HTTPS di produksi; HTTP localhost/loopback didukung untuk pengembangan.
 
 Contoh request untuk agent ini:
 
@@ -36,7 +36,7 @@ Accept: application/json
 
 | Field | Tipe | Arti |
 | --- | --- | --- |
-| `device_id` | string UUID | Identitas agent yang diminta pada path dan diotorisasi oleh token |
+| `device_id` | string UUID | Identitas agent yang diminta pada path |
 | `browser_count` | integer, minimal 0 | Jumlah browser unik dengan pairing aktif ke agent tersebut |
 | `checked_at` | string RFC3339 UTC | Waktu backend menghitung jumlah tersebut |
 
@@ -81,7 +81,7 @@ Untuk timeout/5xx, coba lagi setelah 30 detik. Untuk 429, tunggu sekurangnya `Re
 | HTTP | `error.code` | Kondisi |
 | --- | --- | --- |
 | 401 | `UNAUTHENTICATED` | Token tidak diberikan, tidak valid, atau telah dicabut |
-| 403 | `FORBIDDEN` | Token valid tetapi tidak mempunyai izin membaca pairing `device_id` pada path |
+| 403 | `FORBIDDEN` | Key valid tetapi backend menolak akses berdasarkan kebijakan otorisasinya |
 | 404 | `DEVICE_NOT_FOUND` | Device tidak terdaftar |
 | 422 | `VALIDATION_ERROR` | `device_id` pada path bukan UUID yang valid |
 | 429 | `RATE_LIMITED` | Melebihi batas; sertakan header `Retry-After` dalam detik |
@@ -92,13 +92,22 @@ Usulan batas: **10 request/menit/agent**. Error tidak boleh berisi token atau de
 
 ## Kriteria penerimaan backend
 
-1. Request menggunakan Device ID agent pada path. Token agent A hanya boleh membaca agent A; request ke Device ID agent B ditolak dengan 403, tanpa mengembalikan jumlah browser B.
+1. Request menggunakan Device ID persisten agent pada path; key salah atau tidak diberikan harus ditolak. Shared key backend tidak boleh dianggap sebagai token yang terikat ke satu device.
 2. Tidak ada pairing menghasilkan `browser_count: 0`, bukan 404.
 3. Tiga browser unik aktif menghasilkan `browser_count: 3`; tab atau record ganda tidak menambah jumlah.
 4. Pairing yang dicabut/dihapus/kedaluwarsa tidak dihitung. Browser offline yang pairing-nya aktif tetap dihitung.
 5. Respons memakai jumlah dari database saat request diproses, bukan angka tetap atau jumlah koneksi broker.
 6. Gangguan database menghasilkan error; backend tidak boleh mengembalikan nol sebagai pengganti kegagalan.
 
-## Perubahan agent berikutnya
+## Konfigurasi dan integrasi agent
 
-Service pairing saat ini masih berorientasi request kode dan polling challenge, serta diinisialisasi dengan backend `nil`. Integrasi kontrak ini perlu mengganti alur tersebut dengan satu pembacaan jumlah browser, menyimpan jumlah/waktu pengecekan terakhir, dan memperbarui monitor/dashboard. Membuat API backend saja belum mengubah tampilan agent yang sekarang.
+```dotenv
+WEB_URL=http://localhost:8000
+PRINTER_AGENT_API_KEY=your-backend-api-key
+```
+
+Agent membaca URL dasar dari `WEB_URL`, lalu menambahkan `/api/v1/printer/agents/{device_id}/browser-pairings`. Timestamp RFC3339 dengan offset seperti `2026-12-08T14:00:00+00:00` diterima. Kedua env wajib diisi bersama; jika keduanya kosong, status tetap unavailable dan tidak ada HTTP request. API key ditambahkan ke daftar secret yang disamarkan oleh logger. Redirect HTTP tidak diikuti agar Authorization tidak diteruskan ke tujuan lain. Respons dibatasi 64 KiB sebelum parsing.
+
+`application/pairing/browser.go` menjalankan polling independen dari worker print dan MQTT. `infrastructure/pairingapi/client.go` menangani request HTTP dan validasi payload. Monitor menyimpan jumlah browser dan timestamp sukses terakhir; kegagalan menandai data stale. Status awal saat API dikonfigurasi adalah checking. Lookup yang sukses hanya dicatat ketika status/jumlah berubah atau pulih dari error, sehingga polling rutin tidak memenuhi log.
+
+Pengujian lokal mencakup path/header request, payload invalid, auth failure, rate limit, redirect, stale/recovery, tampilan dashboard, dan proses CLI nyata yang memanggil server uji. Respons produksi belum diverifikasi dengan key nyata pada sesi integrasi ini.

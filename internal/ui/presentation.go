@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -102,6 +103,9 @@ func simpleActivity(message string) string {
 	if value, ok := exact[message]; ok {
 		return value
 	}
+	if strings.HasPrefix(message, "Browser pairing checked") {
+		return "Device pairing updated"
+	}
 	if strings.HasPrefix(message, "Print Agent started") {
 		return "Print Agent started"
 	}
@@ -121,4 +125,22 @@ func (m *Model) recentActivity() []monitor.Entry {
 		out = append(out, entry)
 	}
 	return out
+}
+
+func (m *Model) pairedBrowserCount() string {
+	if !m.state.PairingKnown {
+		return "unknown"
+	}
+	count := fmt.Sprint(m.state.PairedBrowsers)
+	if m.state.PairingStale {
+		count += " (stale)"
+	}
+	return count
+}
+
+func (m *Model) pairingCheckTime() string {
+	if !m.state.PairingKnown {
+		return "never"
+	}
+	return m.state.PairingCheckedAt.UTC().Format(time.RFC3339)
 }

@@ -37,3 +37,35 @@ func TestServiceShutdownWaitsForWorkersWithoutUI(t *testing.T) {
 		t.Fatal("shutdown did not finish")
 	}
 }
+
+func TestShutdownWaitsForAllThreeServices(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entered := make(chan struct{}, 3)
+	release := make(chan struct{})
+	worker := func(ctx context.Context) error { entered <- struct{}{}; <-ctx.Done(); <-release; return nil }
+	done := make(chan error, 1)
+	go func() { done <- runServices(ctx, cancel, worker, worker, worker) }()
+	for i := 0; i < 3; i++ {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("service did not start")
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("shutdown abandoned workers")
+	default:
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not drain all three services")
+	}
+}
