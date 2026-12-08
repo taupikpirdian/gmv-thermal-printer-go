@@ -24,6 +24,8 @@ func (m *Model) body() []string {
 		return m.details()
 	case logsPage:
 		return m.logs()
+	case printerSettingsPage:
+		return m.printerSettingsView()
 	default:
 		return m.dashboard()
 	}
@@ -42,9 +44,9 @@ func (m *Model) View() tea.View {
 	if m.state.Info.DryRun {
 		mode = warning.Render("Dry Run")
 	}
-	meta := "v" + m.state.Info.Version + "  ·  Uptime " + duration(m.now.Sub(m.state.StartedAt)) + "  ·  " + mode
+	meta := displayVersion(m.state.Info.Version) + "  ·  Uptime " + duration(m.now.Sub(m.state.StartedAt)) + "  ·  " + mode
 	if w < 34 {
-		meta = mode + " · v" + m.state.Info.Version + " · " + duration(m.now.Sub(m.state.StartedAt))
+		meta = mode + " · " + displayVersion(m.state.Info.Version) + " · " + duration(m.now.Sub(m.state.StartedAt))
 	}
 	if w >= 86 {
 		meta = "Garuda Multi Valasindo  ·  " + meta
@@ -70,7 +72,28 @@ func (m *Model) View() tea.View {
 	if m.state.DroppedLogs > 0 {
 		hint += fmt.Sprintf("  ·  %d log entries dropped", m.state.DroppedLogs)
 	}
-	lines = append(lines, muted.Render(hint), shortcuts(w))
+	if m.copying || m.copyNotice != "" && time.Now().Before(m.copyUntil) {
+		style := good
+		if m.copyWarning || m.copying {
+			style = warning
+		}
+		notice := style.Render(m.copyNotice)
+		if hint != "" {
+			notice += "  ·  " + hint
+		}
+		hint = notice
+	}
+	footer := shortcuts(w)
+	if m.page == printerSettingsPage {
+		footer = "Tab Next  Enter Next / Save  Ctrl+S Save  Esc Cancel"
+		if w < 54 {
+			footer = "Ctrl+S Save  Esc Cancel"
+		}
+		if w < 24 {
+			footer = "^S Save  Esc Cancel"
+		}
+	}
+	lines = append(lines, muted.Render(hint), footer)
 	if m.height < 6 {
 		lines = []string{"Q Quit  ·  " + m.connectionLabel()}
 	}
@@ -130,7 +153,7 @@ func (m *Model) dashboard() []string {
 
 func (m *Model) devicePanel(w int) string {
 	s := m.state
-	fields := []field{{"Device name", s.Info.DeviceName}, {"Device ID", shortID(s.Info.DeviceID)}, {"Server", status(s.MQTT)}, {"Print subscription", status(s.Subscription)}, {"Printer", status(s.Printer)}, {"Device pairing", status(s.Pairing)}, {"Last heartbeat", m.heartbeatAge()}}
+	fields := []field{{"Device name", s.Info.DeviceName}, {"Device ID", shortID(s.Info.DeviceID)}, {"Server", status(s.MQTT)}, {"Print subscription", status(s.Subscription)}, {"Printer name", s.PrinterSettings.PrinterName}, {"Printer status", status(s.Printer)}, {"Device pairing", status(s.Pairing)}, {"Last heartbeat", m.heartbeatAge()}}
 	var body []string
 	for _, f := range fields {
 		value := f.value
@@ -214,6 +237,11 @@ func (m *Model) details() []string {
 		legacy = "enabled"
 	}
 	fields := []field{{"Device name", s.Info.DeviceName}, {"Full Device ID", s.Info.DeviceID}, {"MQTT Client ID", s.Info.ClientID}, {"Running mode", mode}, {"Application version", s.Info.Version}, {"Broker URL", s.Info.BrokerURL}, {"Subscription topic", s.Info.Topic}, {"Transport protocol", "WSS"}, {"QoS", "1"}, {"TLS verification", "Enabled"}, {"Reconnect attempts", fmt.Sprint(s.ReconnectAttempts)}, {"Legacy compatibility", status(legacy)}, {"Server connection", status(s.MQTT)}, {"Print subscription", status(s.Subscription)}, {"Printer status", status(s.Printer)}, {"Device pairing", status(s.Pairing)}, {"Last heartbeat", m.heartbeatAge()}, {"Received jobs", fmt.Sprint(s.Stats.Received)}, {"Pending jobs", fmt.Sprint(s.Stats.Pending)}, {"Processed jobs", fmt.Sprint(s.Stats.Processed)}, {"Simulated jobs", fmt.Sprint(s.Stats.Simulated)}, {"Failed jobs", fmt.Sprint(s.Stats.Failed)}, {"Duplicate jobs", fmt.Sprint(s.Stats.Duplicate)}, {"Active print jobs", fmt.Sprint(s.Stats.Processing)}, {"Submitted jobs", fmt.Sprint(s.Stats.Submitted)}, {"Verified prints", fmt.Sprint(s.Stats.Verified)}, {"Uncertain outcomes", fmt.Sprint(s.Stats.Uncertain)}, {"Detailed log file", s.Info.LogPath}}
+	settingsSource := "Environment / XML / defaults"
+	if s.PrinterSettingsSaved {
+		settingsSource = "Saved locally"
+	}
+	fields = append(fields, field{"Configured printer", s.PrinterSettings.PrinterName}, field{"Paper width (characters)", fmt.Sprint(s.PrinterSettings.PaperWidth)}, field{"OFFSITE (stored only)", fmt.Sprint(s.PrinterSettings.Offsite)}, field{"Printer settings source", settingsSource})
 	body := rows(fields, max(1, m.innerWidth()-4))
 	body = append(body, "", muted.Render("Counters are for this run; pending includes recovered jobs."), muted.Render("Spooler submission does not verify physical printing."))
 	return strings.Split(card("DEVICE DETAILS", body, m.innerWidth()), "\n")

@@ -25,6 +25,7 @@ type xmlSettings struct {
 
 func LoadSettings() (Settings, error) {
 	s := Settings{}
+	offsiteConfigured := false
 	s.IDMerchant = os.Getenv("ID_MERCHANT")
 	s.NameMerchant = os.Getenv("NAME_MERCHANT")
 	s.PrinterName = os.Getenv("PRINTER_NAME")
@@ -36,6 +37,7 @@ func LoadSettings() (Settings, error) {
 	if v := os.Getenv("OFFSITE"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			s.Offsite = n
+			offsiteConfigured = true
 		}
 	}
 	s.TopicPrefix = os.Getenv("MQTT_TOPIC_PREFIX")
@@ -62,9 +64,10 @@ func LoadSettings() (Settings, error) {
 						s.PaperWidth = n
 					}
 				}
-				if s.Offsite == 0 {
+				if !offsiteConfigured {
 					if n, err := strconv.Atoi(x.Offsite); err == nil {
 						s.Offsite = n
+						offsiteConfigured = true
 					}
 				}
 			}
@@ -75,6 +78,9 @@ func LoadSettings() (Settings, error) {
 	}
 	if s.PaperWidth == 0 {
 		s.PaperWidth = 42
+	}
+	if !offsiteConfigured {
+		s.Offsite = 8
 	}
 	return s, nil
 }

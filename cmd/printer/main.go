@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -23,8 +24,6 @@ import (
 	"other/go-printer-termal/internal/ui"
 )
 
-var version = "1.0.0"
-
 func main() {
 	if err := run(); err != nil {
 		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("Print Agent stopped", "error", err.Error())
@@ -39,6 +38,7 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
+	version := options.AppVersion
 	dataDir := flag.String("data-dir", options.DataDir, "Persistent identity and job data directory")
 	deviceName := flag.String("device-name", options.DeviceName, "Display name for this device")
 	dryRun := flag.Bool("dry-run", options.DryRun, "Render invoices without accessing a physical printer")
@@ -61,18 +61,21 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
-	if settings.PaperWidth < 10 || settings.PaperWidth > 200 {
-		return fmt.Errorf("PAPER_WIDTH must be between 10 and 200")
+	printerSettings, err := application.NewPrinterSettings(store, domain.PrinterSettings{PrinterName: settings.PrinterName, PaperWidth: settings.PaperWidth, Offsite: settings.Offsite})
+	if err != nil {
+		return fmt.Errorf("load printer settings: %w", err)
 	}
-	printer := spooler.Printer{Name: settings.PrinterName, PaperWidth: settings.PaperWidth, DryRun: *dryRun}
+	defer printerSettings.Close()
+	printer := spooler.ManagedPrinter{Settings: printerSettings, DryRun: *dryRun}
 	hostname, _ := os.Hostname()
 	pair := pairing.New(nil, pairing.CodeRequest{DeviceID: store.DeviceID(), DeviceName: *deviceName, Hostname: hostname, AppVersion: version})
 	interactive := !*headless && ui.Interactive(os.Stdin, os.Stdout)
 	runtime := monitor.New(monitor.Info{
-		DeviceName: *deviceName, DeviceID: store.DeviceID(), ClientID: "gmv-printer-" + store.DeviceID(), Version: version,
+		DeviceName: *deviceName, DeviceID: store.DeviceID(), ClientID: "gmv-printer-" + store.DeviceID(), Version: version, Hostname: hostname,
 		BrokerURL: options.BrokerURL, Topic: "gmv/printer/" + store.DeviceID() + "/print", LogPath: filepath.Join(*dataDir, "logs", "agent.log"),
 		PrinterStatus: printer.Status(), PairingStatus: string(pair.Snapshot().Status), DryRun: *dryRun, Legacy: options.AllowLegacy,
 	}, len(store.Pending()), []string{options.Password})
+	runtime.SetPrinterSettings(printerSettings.Current(), printerSettings.Saved())
 	logging := monitor.LogOptions{Directory: filepath.Join(*dataDir, "logs")}
 	if !interactive {
 		logging.Output = os.Stderr
@@ -103,7 +106,7 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
-	log.Printf("Print Agent started | device_name=%q | device_id=%s | dry_run=%t | printer_status=%s | pairing_status=%s", *deviceName, store.DeviceID(), *dryRun, printer.Status(), pair.Snapshot().Status)
+	log.Printf("Print Agent started | version=%s | device_name=%q | device_id=%s | dry_run=%t | printer_status=%s | pairing_status=%s", version, *deviceName, store.DeviceID(), *dryRun, printer.Status(), pair.Snapshot().Status)
 	log.Printf("Print subscription: gmv/printer/%s/print", store.DeviceID())
 	mode := "Production"
 	if *dryRun {
@@ -115,7 +118,7 @@ func run() (runErr error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	controls := &agentControls{mqtt: mqttAgent, monitor: runtime, cancel: cancel}
+	controls := &agentControls{mqtt: mqttAgent, monitor: runtime, cancel: cancel, printerSettings: printerSettings}
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
@@ -143,13 +146,29 @@ func run() (runErr error) {
 }
 
 type agentControls struct {
-	mqtt    interface{ Reconnect() }
-	monitor *monitor.Monitor
-	cancel  context.CancelFunc
-	once    sync.Once
+	mqtt            interface{ Reconnect() }
+	monitor         *monitor.Monitor
+	cancel          context.CancelFunc
+	once            sync.Once
+	printerSettings *application.PrinterSettingsService
 }
 
-func (c *agentControls) Reconnect() { c.mqtt.Reconnect() }
+func (c *agentControls) Reconnect()                              { c.mqtt.Reconnect() }
+func (c *agentControls) PrinterSettings() domain.PrinterSettings { return c.printerSettings.Current() }
+func (c *agentControls) SavePrinterSettings(settings domain.PrinterSettings) error {
+	if err := c.printerSettings.Save(settings); err != nil {
+		if errors.Is(err, domain.ErrCommitUncertain) {
+			c.monitor.SetPrinterSettings(c.printerSettings.Current(), true)
+			c.monitor.Log("warn", "Printer settings applied; local save durability is unconfirmed. Verify after restart.")
+			return err
+		}
+		c.monitor.Log("error", "Could not save printer settings; previous profile remains active")
+		return err
+	}
+	c.monitor.SetPrinterSettings(c.printerSettings.Current(), true)
+	c.monitor.Log("info", "Printer settings saved locally; new jobs use the updated profile")
+	return nil
+}
 func (c *agentControls) Shutdown() {
 	c.once.Do(func() { c.monitor.Emit(domain.RuntimeEvent{Kind: domain.ServiceStopping}); c.cancel() })
 }

@@ -160,3 +160,13 @@ func TestNarrowTerminalsKeepConnectionAndQuitVisible(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionPrefixIsNotDuplicated(t *testing.T) {
+	m, _, _ := testModel()
+	m.state.Info.Version = "v1.0.0"
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	view := ansi.Strip(m.View().Content)
+	if strings.Contains(view, "vv1.0.0") || !strings.Contains(view, "v1.0.0") {
+		t.Fatal("environment version rendered incorrectly")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"other/go-printer-termal/infrastructure/credentials"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,10 +18,20 @@ type AgentConfig struct {
 	HeartbeatInterval                                  time.Duration
 	DryRun, AllowLegacy                                bool
 	RootCAs                                            *x509.CertPool
+	AppVersion                                         string
 }
+
+var versionPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
 
 func LoadAgentConfig() (AgentConfig, error) {
 	c := AgentConfig{DataDir: os.Getenv("AGENT_DATA_DIR"), DeviceName: os.Getenv("DEVICE_NAME"), BrokerURL: os.Getenv("MQTT_BROKER_URL"), HeartbeatInterval: 15 * time.Second, AllowLegacy: true}
+	c.AppVersion = strings.TrimSpace(os.Getenv("APP_VERSION"))
+	if c.AppVersion == "" {
+		c.AppVersion = "v1.0.0"
+	}
+	if len(c.AppVersion) > 64 || !versionPattern.MatchString(c.AppVersion) {
+		return c, errors.New("APP_VERSION must be a version such as v1.0.0")
+	}
 	if c.DataDir == "" {
 		root, err := os.UserConfigDir()
 		if err != nil {

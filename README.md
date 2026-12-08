@@ -13,14 +13,13 @@ Physical printing uses the existing Windows printer library, previously tested w
 
 ## Configuration
 
-Copy `.env.example` to `.env` and supply your MQTT credentials and Windows printer name. Credentials must never be committed. The local `.env` and executable files are ignored by Git.
+Copy `.env.example` to `.env` and supply your MQTT credentials. Configure the printer locally using **P — Printer Settings** in the dashboard. Credentials must never be committed. The local `.env` and executable files are ignored by Git.
 
 ```dotenv
+APP_VERSION=v1.0.0
 MQTT_BROKER_URL=wss://mqtt-gmv.rancangapp.com:443/mqtt
 MQTT_USERNAME=your-device-username
 MQTT_PASSWORD=your-device-password
-PRINTER_NAME=EPSON TM-U220 Receipt
-PAPER_WIDTH=42
 DEVICE_NAME=PC-KASIR-01
 HEARTBEAT_INTERVAL=15s
 DRY_RUN=false
@@ -30,6 +29,7 @@ AGENT_DATA_DIR=
 
 | Setting | Behavior |
 | --- | --- |
+| `APP_VERSION` | Application version shown in the dashboard, logs, heartbeat and pairing metadata; default `v1.0.0` |
 | `AGENT_DATA_DIR` | Empty uses the OS user's configuration directory plus `GMVPrintAgent` |
 | `DEVICE_NAME` | Display name; defaults to hostname and is independent of Device ID |
 | `HEARTBEAT_INTERVAL` | Default `15s`; accepted range `1s` to `1h` |
@@ -38,9 +38,11 @@ AGENT_DATA_DIR=
 | `MQTT_CREDENTIAL_TARGET` | Optional Windows Generic Credential name; overrides other credential sources |
 | `MQTT_PASSWORD_FILE` | Optional protected password file; overrides environment password |
 | `MQTT_CA_FILE` | Optional PEM file adding trusted CAs; certificate verification stays enabled |
-| `PAPER_WIDTH` | Existing receipt width; default `42`, allowed range 10–200 |
+| Local printer profile | Configure name/character width/legacy OFFSITE through **P**; stored per device |
 
 The existing `MQTT_AUTH_USERNAME`/`MQTT_AUTH_PASSWORD` aliases and XML settings loader remain available. Environment settings take precedence over values loaded from `setting.xml`. The existing loader searches embedded configuration, `.env` in the working directory, `.env` beside the executable, then `%APPDATA%/MidasPrinter/.env` and `%ProgramData%/MidasPrinter/.env`; later files override earlier ones. Use a dedicated application folder and remove stale overrides when migrating. Explicit command-line data directory, device name and dry-run flags override their loaded settings.
+
+A saved local printer profile takes precedence over all legacy printer environment/XML values. `PRINTER_NAME`, `PAPER_WIDTH` and `OFFSITE` are migration fallbacks only when no profile has been saved; they are no longer needed in new `.env` files. Obsolete merchant topics, manually assigned Client IDs and MQTT_HOST/MQTT_PORT values can be removed.
 
 `MQTT_HOST`, `MQTT_PORT`, `MQTT_CLIENT_ID`, `MQTT_TOPIC` and `MQTT_TOPIC_PREFIX` no longer select transport, identity or routing. Migrate old configurations to the WSS URL above. Plaintext `tcp://` and `ws://` URLs are rejected.
 
@@ -100,6 +102,7 @@ Redirected input/output, system services and `TERM=dumb` automatically select he
 | `R` | Request MQTT reconnect through the existing supervisor |
 | `D` | Open full device details, statuses and log-file location |
 | `L` | Open the latest detailed logs without stopping MQTT or printing |
+| `P` | Edit and save this device's printer settings |
 | `Esc` / `B` | Return to the dashboard |
 | `↑` / `↓`, `J` / `K` | Scroll the current view |
 | `PgUp` / `PgDn`, `Home` / `End` | Page through long views; End resumes log following |
@@ -115,6 +118,20 @@ Both interactive and headless modes write detailed JSON logs to `<data-dir>/logs
 
 See [the terminal dashboard design and implementation notes](docs/terminal-dashboard.md) for architecture and validation details.
 
+## Local printer settings
+
+1. Open the dashboard and press **P**.
+2. Enter the exact Windows printer name, for example `EPSON TM-U220 Receipt` or the installed name of the TM-U220IIB.
+3. Set paper width in **character columns**, usually `42` (valid range 10–200). This is not a millimeter measurement.
+4. Enter the legacy `OFFSITE` value, usually `8` (valid range 0–200). It is saved for compatibility but is **not currently applied by the renderer**; saving it does not change invoice padding/layout.
+5. Use **Tab** or **↑/↓** to change fields, **Ctrl+U** to clear a field, and **Enter** on the last field or **Ctrl+S** to save. **Esc** discards unsaved edits and returns to the dashboard.
+
+The printer name is displayed in **DEVICE STATUS**. Paper width, OFFSITE and the profile source are shown under **D — Details**. A successful save applies to subsequent print calls; an invoice already rendering/submitting keeps its captured settings. No restart is required. Configuring a name does not verify physical printer readiness: its status remains `unknown` until real detection is implemented.
+
+Settings are stored in `printer_settings` inside the existing `<data-dir>/state.json`, alongside the unchanged UUID/job history/outbox. They survive restarts and are independent for each cashier/data directory. Configure once in interactive mode before running the same installation headlessly. Defaults before the first save are `EPSON TM-U220 Receipt`, `42`, and `8`, with legacy env/XML fallback support.
+
+A failure before state replacement keeps the previous profile active. If replacement succeeds but disk durability cannot be confirmed, the applied profile is kept consistent with the local file and the UI warns to verify it after restart; it does not falsely report rollback or confirmed persistence. Do not manually edit/delete the shared state file.
+
 ## Building for Windows from macOS
 
 Both Intel and Apple Silicon Macs can build a Windows 64-bit executable:
@@ -123,7 +140,7 @@ Both Intel and Apple Silicon Macs can build a Windows 64-bit executable:
 GOOS=windows GOARCH=amd64 go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 ```
 
-Copy the executable and configured `.env` into the same folder on the Windows cashier computer. Install the printer and make `PRINTER_NAME` match its Windows name. Start it from that folder using PowerShell:
+Copy the executable and configured `.env` into the same folder on the Windows cashier computer. Install the printer, start the agent and use **P** to select its exact Windows printer name. Start it from that folder using PowerShell:
 
 ```powershell
 .\valas-print-midas.exe
@@ -233,7 +250,7 @@ docs/                           Architecture, MQTT contract and pairing contract
 - Cannot lock data directory: another process is using the same installation. Choose a separate data directory for another agent; stale lock files are harmless because the OS releases the actual lock on process exit.
 - Corrupt/unwritable state: stop and inspect the data directory or restore a consistent backup; do not discard history and automatically retry possibly submitted jobs.
 - `uncertain` outcome: inspect the printer/spooler and the invoice before issuing an intentional new job ID.
-- `open printer` failure: ensure `PRINTER_NAME` exactly matches the installed Windows printer name.
+- `open printer` failure: open **P** and ensure the saved printer name exactly matches the installed Windows printer name.
 - Clipped images: adjust the existing `PrintImageURLScaled` target width in `application/print_invoice.go`; the default is 200 dots. No invoice layout changes are included in this refactor.
 
 ## License

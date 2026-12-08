@@ -34,3 +34,26 @@ func TestXMLPrinterFallbackAndEnvironmentPrecedence(t *testing.T) {
 		t.Fatal("environment settings did not override XML")
 	}
 }
+
+func TestOffsiteDefaultAndExplicitZero(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("OFFSITE", "")
+	settings, err := LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Offsite != 8 {
+		t.Fatalf("default OFFSITE=%d", settings.Offsite)
+	}
+	if err := os.WriteFile("setting.xml", []byte(`<root><offsite>4</offsite></root>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OFFSITE", "0")
+	settings, err = LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Offsite != 0 {
+		t.Fatal("explicit OFFSITE=0 was replaced by XML")
+	}
+}

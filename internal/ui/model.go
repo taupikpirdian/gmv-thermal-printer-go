@@ -3,6 +3,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -10,6 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
+	"other/go-printer-termal/domain"
+	"other/go-printer-termal/internal/clipboard"
 	"other/go-printer-termal/internal/monitor"
 )
 
@@ -27,6 +30,7 @@ const (
 	dashboardPage page = iota
 	detailsPage
 	logsPage
+	printerSettingsPage
 )
 
 type changedMsg struct{}
@@ -34,21 +38,27 @@ type stoppedMsg struct{}
 type tickMsg time.Time
 
 type Model struct {
-	ctx           context.Context
-	source        Source
-	controls      Controls
-	finished      <-chan struct{}
-	state         monitor.Snapshot
-	width, height int
-	page          page
-	scroll        int
-	followLogs    bool
-	now           time.Time
-	stopping      bool
+	ctx                  context.Context
+	source               Source
+	controls             Controls
+	finished             <-chan struct{}
+	state                monitor.Snapshot
+	width, height        int
+	page                 page
+	scroll               int
+	followLogs           bool
+	now                  time.Time
+	stopping             bool
+	printerForm          printerForm
+	quitAfterSave        bool
+	copyClipboard        func(context.Context, string) error
+	copying, copyWarning bool
+	copyNotice           string
+	copyUntil            time.Time
 }
 
 func New(ctx context.Context, source Source, controls Controls, finished <-chan struct{}) *Model {
-	return &Model{ctx: ctx, source: source, controls: controls, finished: finished, state: source.Snapshot(), width: 80, height: 24, now: time.Now(), followLogs: true}
+	return &Model{ctx: ctx, source: source, controls: controls, finished: finished, state: source.Snapshot(), width: 80, height: 24, now: time.Now(), followLogs: true, copyClipboard: clipboard.Write}
 }
 func (m *Model) wait() tea.Cmd {
 	return func() tea.Msg {
@@ -69,6 +79,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = max(1, msg.Width)
 		m.height = max(1, msg.Height)
+		m.ensurePrinterFieldVisible()
 	case changedMsg:
 		m.state = m.source.Snapshot()
 		return m, m.wait()
@@ -78,8 +89,43 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case stoppedMsg:
 		return m, tea.Quit
+	case pairingCopiedMsg:
+		return m, m.pairingCopyResult(msg)
+	case printerSavedMsg:
+		m.printerForm.saving = false
+		m.printerForm.warning = false
+		if errors.Is(msg.err, domain.ErrCommitUncertain) {
+			m.printerForm.failed = false
+			m.printerForm.warning = true
+			m.printerForm.message = "Applied. Local save unconfirmed; verify after restart."
+			m.state = m.source.Snapshot()
+		} else if msg.err != nil {
+			m.printerForm.failed = true
+			m.printerForm.message = "Could not save. Previous settings remain active."
+		} else {
+			m.printerForm.failed = false
+			m.printerForm.message = "Saved locally. Applies to the next print job."
+			m.state = m.source.Snapshot()
+		}
+		if m.quitAfterSave && !m.stopping {
+			m.stopping = true
+			m.controls.Shutdown()
+		}
+	case tea.PasteMsg:
+		if m.page == printerSettingsPage {
+			m.insertPrinterText(msg.Content)
+		}
 	case tea.KeyPressMsg:
+		if m.page == printerSettingsPage {
+			return m, m.printerKey(msg)
+		}
 		switch strings.ToLower(msg.String()) {
+		case "c":
+			return m, m.copyPairingData()
+		case "p":
+			if !m.stopping && !m.state.Stopping {
+				m.openPrinterSettings()
+			}
 		case "q", "ctrl+c":
 			if !m.stopping {
 				m.stopping = true

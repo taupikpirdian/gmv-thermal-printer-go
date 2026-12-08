@@ -20,13 +20,15 @@ type snapshot struct {
 	DeviceID string                      `json:"device_id"`
 	Jobs     map[string]domain.JobRecord `json:"jobs"`
 	Outbox   []domain.Acknowledgement    `json:"outbox"`
+	Printer  *domain.PrinterSettings     `json:"printer_settings,omitempty"`
 }
 
 type Store struct {
-	mu    sync.Mutex
-	dir   string
-	lock  *os.File
-	state snapshot
+	mu      sync.Mutex
+	dir     string
+	lock    *os.File
+	state   snapshot
+	syncDir func(string) error
 }
 
 func UUID() (string, error) {
@@ -60,7 +62,7 @@ func Open(dir string) (*Store, error) {
 		f.Close()
 		return nil, fmt.Errorf("data directory is already in use or cannot be locked: %w", err)
 	}
-	s := &Store{dir: dir, lock: f}
+	s := &Store{dir: dir, lock: f, syncDir: syncDirectory}
 	fail := func(err error) (*Store, error) { s.Close(); return nil, err }
 	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -79,6 +81,11 @@ func Open(dir string) (*Store, error) {
 	}
 	if s.state.Version != 1 || !validUUID(s.state.DeviceID) || s.state.Jobs == nil {
 		return fail(errors.New("invalid device state; refusing to reset identity/history"))
+	}
+	if s.state.Printer != nil {
+		if err := s.state.Printer.Validate(); err != nil {
+			return fail(fmt.Errorf("invalid saved printer settings: %w", err))
+		}
 	}
 	for id, r := range s.state.Jobs {
 		if id != r.Job.JobID || r.Job.DeviceID != s.state.DeviceID {
@@ -141,11 +148,15 @@ func (s *Store) save(next snapshot) error {
 	if err := os.Rename(name, filepath.Join(s.dir, "state.json")); err != nil {
 		return err
 	}
-	return syncDirectory(s.dir)
+	if err := s.syncDir(s.dir); err != nil {
+		return fmt.Errorf("%w: %v", domain.ErrCommitUncertain, err)
+	}
+	return nil
 }
 
 func (s *Store) copyState() snapshot {
 	next := snapshot{Version: 1, DeviceID: s.state.DeviceID, Jobs: make(map[string]domain.JobRecord, len(s.state.Jobs)), Outbox: append([]domain.Acknowledgement(nil), s.state.Outbox...)}
+	next.Printer = s.state.Printer
 	for k, v := range s.state.Jobs {
 		next.Jobs[k] = v
 	}
@@ -155,11 +166,11 @@ func (s *Store) commit(next snapshot) error {
 	if s.lock == nil {
 		return errors.New("store closed")
 	}
-	if err := s.save(next); err != nil {
-		return err
+	err := s.save(next)
+	if err == nil || errors.Is(err, domain.ErrCommitUncertain) {
+		s.state = next
 	}
-	s.state = next
-	return nil
+	return err
 }
 func newAck(device, id string, status domain.JobStatus, message string) (domain.Acknowledgement, error) {
 	event, err := UUID()

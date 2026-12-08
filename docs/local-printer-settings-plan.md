@@ -1,0 +1,15 @@
+# Local printer settings
+
+Add a P / Printer Settings form for printer name, paper width and the legacy OFFSITE value. Store the validated profile in the existing atomic local state snapshot, preserving UUID/jobs/outbox. A saved profile wins over environment/XML; existing configuration remains a migration fallback until the first save. Each data directory owns its profile.
+
+Use a concurrency-safe application service to validate/persist a new profile before publishing it as current. Rendering/submission takes one immutable profile snapshot per job, so a live save applies only to subsequent jobs. Do not hold the runtime profile read lock during disk I/O. Failed saves before replacement retain the previous profile. If directory synchronization fails after replacement, report uncertain durability and publish the applied profile to keep runtime/storage consistent. Shutdown closes the settings service before the state store, waiting for an in-progress save.
+
+The UI edits three local fields, with Tab/arrows navigation, Enter/Ctrl+S to save, and Esc to cancel. Editing letter keys does not invoke dashboard commands. Save runs in a Bubble Tea command rather than blocking rendering. No new dependencies. Expose effective values in Details and the settings form. Leave headless mode and existing print/MQTT behavior intact.
+
+OFFSITE is currently not consumed by the renderer. Store and display it explicitly as a legacy/inactive padding value; do not silently change invoice layout. Paper width remains character columns, not millimeters. Validate printer name (nonempty, no control characters, max 256 characters), width 10–200 and OFFSITE 0–200. Default migration values are EPSON TM-U220 Receipt / 42 / 8; explicit OFFSITE=0 remains valid.
+
+Test persistent profiles across restart/isolated directories, fallback precedence, validation and failed writes, concurrent snapshots/save behavior, unchanged identity/job data, form editing/save/cancel, and vendor/race/platform/PTY checks without production MQTT or physical printing.
+
+User refinements: show the selected printer name in Device Status; leave paper width/OFFSITE/source in Details. Add `APP_VERSION=v1.0.0` as the runtime version source and avoid a duplicated `v` prefix in the dashboard. Clean obsolete `.env` keys without exposing/changing MQTT credentials. The actual installation already had a saved local printer profile, so its old printer environment entries could be removed without losing settings. The example environment no longer distributes local printer values.
+
+Final verification: 91 tests pass across 12 packages with race detection; native and Windows-target vet/builds pass; diff whitespace check passes. The real PTY smoke uses an isolated local broker URL and confirms APP_VERSION rendering, P form editing and Ctrl+S persistence, Esc/D/L/R/Q, terminal restoration and no JSON contamination. Filesystem-sync failure is fault-injected to verify applied-but-uncertain reporting and restart consistency. Independent review found no remaining actionable issues after that handling was added.

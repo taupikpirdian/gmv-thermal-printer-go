@@ -2,15 +2,10 @@
 set -eu
 
 # Usage:
-#  export MQTT_BROKER_URL="mqtt://host:1883"
+#  export APP_VERSION="v1.0.0"
+#  export MQTT_BROKER_URL="wss://mqtt-gmv.rancangapp.com:443/mqtt"
 #  export MQTT_USERNAME="user"
 #  export MQTT_PASSWORD="pass"
-#  export MQTT_TOPIC_PREFIX="printer/"
-#  export ID_MERCHANT="..."
-#  export NAME_MERCHANT="..."
-#  export PRINTER_NAME="EPSON TM-U220 Receipt"
-#  export PAPER_WIDTH="42"
-#  export OFFSITE="8"
 #  ./scripts/build_with_secrets.sh
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

@@ -46,14 +46,20 @@ func activityStyle(e monitor.Entry) lipgloss.Style {
 }
 
 func shortcuts(width int) string {
-	if width < 38 {
-		return "Q Quit  R D L"
-	}
-	if width < 60 {
-		return "R Reconnect  D Details  L Logs  Q Quit"
-	}
 	key := lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("8")).Foreground(lipgloss.Color("15")).Padding(0, 1)
-	return key.Render("R") + " Reconnect   " + key.Render("D") + " Details   " + key.Render("L") + " Logs   " + key.Render("Q") + " Quit"
+	options := []string{
+		key.Render("R") + " Reconnect   " + key.Render("D") + " Details   " + key.Render("L") + " Logs   " + key.Render("P") + " Printer   " + key.Render("C") + " Copy   " + key.Render("Q") + " Quit",
+		"R Reconnect  D Details  L Logs  P Printer  C Copy  Q Quit",
+		"R Reconnect  D Details  L Logs  P  C Copy  Q Quit",
+		"Q Quit  C Copy  P R D L",
+		"Q Quit  C P R D L",
+	}
+	for _, option := range options {
+		if ansi.StringWidth(option) <= width {
+			return option
+		}
+	}
+	return "Q C"
 }
 
 type field struct{ label, value string }

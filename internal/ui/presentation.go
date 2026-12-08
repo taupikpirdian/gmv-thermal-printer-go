@@ -10,6 +10,13 @@ import (
 
 type printState struct{ title, description, tone string }
 
+func displayVersion(version string) string {
+	if strings.HasPrefix(version, "v") {
+		return version
+	}
+	return "v" + version
+}
+
 func (m *Model) printPresentation() printState {
 	s := m.state
 	if m.stopping || s.Stopping {

@@ -17,6 +17,7 @@ const ActivityLimit = 8
 
 type Info struct {
 	DeviceName, DeviceID, ClientID, Version string
+	Hostname                                string
 	BrokerURL, Topic, LogPath               string
 	PrinterStatus, PairingStatus            string
 	DryRun, Legacy                          bool
@@ -31,20 +32,22 @@ type Entry struct {
 	Message   string    `json:"message"`
 }
 type Snapshot struct {
-	Info               Info
-	StartedAt          time.Time
-	MQTT, Subscription string
-	Printer, Pairing   string
-	LastHeartbeat      time.Time
-	ReconnectAttempts  uint64
-	Stats              Statistics
-	Activity, Logs     []Entry
-	DroppedLogs        uint64
-	Stopping           bool
-	HasConnected       bool
-	PrintPhase         domain.RuntimeKind
-	PrintStatus        domain.JobStatus
-	PrintUpdatedAt     time.Time
+	Info                 Info
+	StartedAt            time.Time
+	MQTT, Subscription   string
+	Printer, Pairing     string
+	LastHeartbeat        time.Time
+	ReconnectAttempts    uint64
+	Stats                Statistics
+	Activity, Logs       []Entry
+	DroppedLogs          uint64
+	Stopping             bool
+	HasConnected         bool
+	PrintPhase           domain.RuntimeKind
+	PrintStatus          domain.JobStatus
+	PrintUpdatedAt       time.Time
+	PrinterSettings      domain.PrinterSettings
+	PrinterSettingsSaved bool
 }
 
 func (s Snapshot) Overall() string {
@@ -73,6 +76,7 @@ type Monitor struct {
 func New(info Info, pending int, secrets []string) *Monitor {
 	info.BrokerURL = SafeBroker(info.BrokerURL)
 	info.DeviceName = clean(info.DeviceName)
+	info.Hostname = clean(info.Hostname)
 	info.DeviceID = clean(info.DeviceID)
 	info.ClientID = clean(info.ClientID)
 	info.Topic = clean(info.Topic)
@@ -264,6 +268,14 @@ func (m *Monitor) Snapshot() Snapshot {
 	return s
 }
 func (m *Monitor) DropLog() { m.mu.Lock(); defer m.mu.Unlock(); m.state.DroppedLogs++; m.notify() }
+
+func (m *Monitor) SetPrinterSettings(settings domain.PrinterSettings, saved bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.PrinterSettings = settings
+	m.state.PrinterSettingsSaved = saved
+	m.notify()
+}
 
 var credentialField = regexp.MustCompile(`(?i)["']?(password|passwd|username|access_token|refresh_token|authorization|api[_-]?key|token|pairing_code)["']?\s*[:=]\s*(?:(?:bearer|basic)\s+[^\s,;|]+|"[^"]*"|'[^']*'|[^\s,;|]+)`)
 
