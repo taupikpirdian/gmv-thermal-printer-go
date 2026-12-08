@@ -3,6 +3,7 @@ package pairing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -11,6 +12,81 @@ import (
 )
 
 type lookupFunc func(context.Context, string) (BrowserPairings, error)
+
+func TestRefreshImmediatelyShowsCheckingUntilResponse(t *testing.T) {
+	m := monitor.New(monitor.Info{}, 0, nil)
+	checked := time.Now().UTC()
+	m.Emit(domain.RuntimeEvent{Kind: domain.PairingChecked, BrowserCount: 3, CheckedAt: checked})
+	p := BrowserPoller{Observer: m, Backend: lookupFunc(func(context.Context, string) (BrowserPairings, error) {
+		if s := m.Snapshot(); s.Pairing != "checking" || s.PairedBrowsers != 3 || !s.PairingCheckedAt.Equal(checked) {
+			t.Fatal("in-flight check lost checking label or previous count")
+		}
+		return BrowserPairings{BrowserCount: 0, CheckedAt: checked.Add(time.Second)}, nil
+	})}
+	p.Refresh()
+	if s := m.Snapshot(); s.Pairing != "checking" || s.PairedBrowsers != 3 {
+		t.Fatal("Reconnect did not immediately show checking")
+	}
+	p.Check(context.Background())
+	if s := m.Snapshot(); s.Pairing != "unpaired" || s.PairedBrowsers != 0 {
+		t.Fatal("response did not replace checking label")
+	}
+}
+
+func TestRefreshWithoutBackendKeepsPairingUnavailable(t *testing.T) {
+	m := monitor.New(monitor.Info{}, 0, nil)
+	p := BrowserPoller{Observer: m}
+	p.Refresh()
+	if s := m.Snapshot(); s.Pairing != "unavailable" {
+		t.Fatal("unconfigured pairing stuck checking")
+	}
+}
+
+func TestManualRefreshRechecksAfterNormalPollAndAuthFailure(t *testing.T) {
+	for _, authFailure := range []bool{false, true} {
+		t.Run(fmt.Sprint(authFailure), func(t *testing.T) {
+			calls := make(chan struct{}, 4)
+			p := BrowserPoller{Backend: lookupFunc(func(context.Context, string) (BrowserPairings, error) {
+				calls <- struct{}{}
+				if authFailure {
+					return BrowserPairings{}, &LookupError{Status: 401}
+				}
+				return BrowserPairings{CheckedAt: time.Now()}, nil
+			})}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- p.Run(ctx) }()
+			wait := func() {
+				t.Helper()
+				select {
+				case <-calls:
+				case <-time.After(time.Second):
+					t.Fatal("pairing check was not triggered")
+				}
+			}
+			wait()
+			p.Refresh()
+			wait()
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("refresh poller did not stop")
+			}
+		})
+	}
+}
+
+func TestManualRefreshPreservesRateLimit(t *testing.T) {
+	p := BrowserPoller{retryUntil: time.Now().Add(time.Minute), Backend: lookupFunc(func(context.Context, string) (BrowserPairings, error) { return BrowserPairings{}, nil })}
+	p.Refresh()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if p.waitForCheck(ctx, time.Minute, false) {
+		t.Fatal("manual refresh bypassed Retry-After")
+	}
+}
 
 func (f lookupFunc) Lookup(ctx context.Context, id string) (BrowserPairings, error) {
 	return f(ctx, id)

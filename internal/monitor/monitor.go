@@ -239,7 +239,9 @@ func (m *Monitor) Emit(e domain.RuntimeEvent) {
 		message = "Printer status changed"
 	case domain.PairingChanged:
 		s.Pairing = clean(e.Value)
-		message = "Pairing status changed"
+		if e.Value != "checking" {
+			message = "Pairing status changed"
+		}
 	case domain.PairingChecked:
 		changed := !s.PairingKnown || s.PairingStale || s.PairedBrowsers != e.BrowserCount
 		s.Pairing = "unpaired"

@@ -47,7 +47,7 @@ func TestDashboardShowsActualStatusesAndExplicitDryRun(t *testing.T) {
 	source.Emit(domain.RuntimeEvent{Kind: domain.MQTTConnected})
 	m.Update(changedMsg{})
 	view := ansi.Strip(m.View().Content)
-	for _, want := range []string{"GMV PRINT AGENT", "Garuda Multi Valasindo", "Dry Run", "unknown", "inactive", "unavailable", "Received", "Simulated"} {
+	for _, want := range []string{"GMV PRINT AGENT", "Garuda Multi Valasindo", "Dry Run", "unknown", "loading...", "unavailable", "Received", "Simulated"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q", want)
 		}

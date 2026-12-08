@@ -65,7 +65,7 @@ Panggil saat startup, lalu setiap **30 detik** dengan timeout **10 detik** dan m
 
 Kegagalan request **tidak boleh diubah menjadi jumlah nol**. Pada startup sebelum respons sukses, jumlah belum diketahui. Agent wajib memvalidasi bahwa `device_id` respons sama dengan identitas lokal, `browser_count` integer nonnegatif, dan `checked_at` timestamp valid.
 
-Untuk timeout/5xx, coba lagi setelah 30 detik. Untuk 429, tunggu sekurangnya `Retry-After`. Untuk 401/403, hentikan polling sampai konfigurasi kredensial diperbaiki. Status ini bersifat informatif dan tidak mengubah alur penerimaan atau pemrosesan print job.
+Untuk timeout/5xx, coba lagi setelah 30 detik. Untuk 429, tunggu sekurangnya `Retry-After`. Untuk 401/403, hentikan polling otomatis. Tombol Reconnect (R) juga menjadwalkan satu pengecekan pairing segera, termasuk retry manual setelah 401/403, tanpa request paralel. Retry-After dari 429 tetap dihormati. Perubahan kredensial env memerlukan restart agent. Status ini bersifat informatif dan tidak mengubah alur penerimaan atau pemrosesan print job.
 
 ## Respons error
 

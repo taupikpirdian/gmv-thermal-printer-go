@@ -144,3 +144,10 @@ func (m *Model) pairingCheckTime() string {
 	}
 	return m.state.PairingCheckedAt.UTC().Format(time.RFC3339)
 }
+
+func (m *Model) subscriptionLabel() string {
+	if m.state.Subscription != "active" {
+		return status("loading...")
+	}
+	return status("active")
+}

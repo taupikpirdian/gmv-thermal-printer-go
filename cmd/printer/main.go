@@ -128,7 +128,7 @@ func run() (runErr error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	controls := &agentControls{mqtt: mqttAgent, monitor: runtime, cancel: cancel, printerSettings: printerSettings}
+	controls := &agentControls{mqtt: mqttAgent, pairing: pairingPoller, monitor: runtime, cancel: cancel, printerSettings: printerSettings}
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
@@ -157,13 +157,19 @@ func run() (runErr error) {
 
 type agentControls struct {
 	mqtt            interface{ Reconnect() }
+	pairing         interface{ Refresh() }
 	monitor         *monitor.Monitor
 	cancel          context.CancelFunc
 	once            sync.Once
 	printerSettings *application.PrinterSettingsService
 }
 
-func (c *agentControls) Reconnect()                              { c.mqtt.Reconnect() }
+func (c *agentControls) Reconnect() {
+	c.mqtt.Reconnect()
+	if c.pairing != nil {
+		c.pairing.Refresh()
+	}
+}
 func (c *agentControls) PrinterSettings() domain.PrinterSettings { return c.printerSettings.Current() }
 func (c *agentControls) SavePrinterSettings(settings domain.PrinterSettings) error {
 	if err := c.printerSettings.Save(settings); err != nil {

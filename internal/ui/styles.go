@@ -18,10 +18,16 @@ var (
 )
 
 func status(text string) string {
+	if text == "checking" {
+		text = "loading..."
+	}
+	if text == "reconnecting" {
+		text = "reconnecting..."
+	}
 	switch strings.ToLower(text) {
 	case "connected", "active", "online", "ready", "paired", "success":
 		return good.Render(text)
-	case "checking", "connecting", "reconnecting", "stopping", "dry run", "enabled", "code_ready":
+	case "loading...", "connecting", "reconnecting", "reconnecting...", "stopping", "dry run", "enabled", "code_ready":
 		return warning.Render(text)
 	case "disconnected", "offline", "failed", "error", "uncertain":
 		return bad.Render(text)

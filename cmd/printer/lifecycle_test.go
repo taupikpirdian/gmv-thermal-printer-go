@@ -7,6 +7,23 @@ import (
 	"time"
 )
 
+type reconnectCounter struct{ calls int }
+
+func (c *reconnectCounter) Reconnect() { c.calls++ }
+
+type refreshCounter struct{ calls int }
+
+func (c *refreshCounter) Refresh() { c.calls++ }
+
+func TestReconnectAlsoRefreshesPairing(t *testing.T) {
+	mqtt, pairing := &reconnectCounter{}, &refreshCounter{}
+	controls := agentControls{mqtt: mqtt, pairing: pairing}
+	controls.Reconnect()
+	if mqtt.calls != 1 || pairing.calls != 1 {
+		t.Fatal("Reconnect must trigger MQTT and device pairing")
+	}
+}
+
 func TestServiceShutdownWaitsForWorkersWithoutUI(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
