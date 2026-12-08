@@ -46,7 +46,7 @@ A saved local printer profile takes precedence over all legacy printer environme
 
 `MQTT_HOST`, `MQTT_PORT`, `MQTT_CLIENT_ID`, `MQTT_TOPIC` and `MQTT_TOPIC_PREFIX` no longer select transport, identity or routing. Migrate old configurations to the WSS URL above. Plaintext `tcp://` and `ws://` URLs are rejected.
 
-On Windows, prefer an existing Generic Credential in Windows Credential Manager: set its target name as `MQTT_CREDENTIAL_TARGET`, its username as the MQTT username, and its password as the MQTT password. The agent reads the stored credential but does not provision it. Leave plaintext password variables empty when using this option. Non-Windows dry-run tests can use environment credentials or a protected password file. The agent never logs passwords or complete invoice payloads.
+On Windows, prefer an existing Generic Credential in Windows Credential Manager: set its target name as `MQTT_CREDENTIAL_TARGET`, its username as the MQTT username, and its password as the MQTT password. The agent reads the stored credential but does not provision it. Leave plaintext password variables empty when using this option. Non-Windows dry-run tests can use environment credentials or a protected password file. The agent records full incoming print payloads in detailed logs, including dry runs, duplicates and rejected commands. Configured secrets and common credential fields remain redacted.
 
 ## Identity and local storage
 

@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-// Runtime events contain operational metadata only: never invoices or credentials.
+// Runtime events carry operational metadata and incoming print commands for detailed logging.
 type RuntimeKind string
 
 const (
@@ -17,6 +17,7 @@ const (
 	JobSubmitting    RuntimeKind = "job_submitting"
 	JobFinished      RuntimeKind = "job_finished"
 	JobDuplicated    RuntimeKind = "job_duplicated"
+	CommandReceived  RuntimeKind = "command_received"
 	CommandRejected  RuntimeKind = "command_rejected"
 	ServiceStopping  RuntimeKind = "service_stopping"
 	PrinterChanged   RuntimeKind = "printer_changed"

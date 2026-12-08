@@ -110,7 +110,10 @@ func boundedAppend(entries []Entry, e Entry, limit int) []Entry {
 	return append(entries, e)
 }
 func (m *Monitor) add(level, message string, at time.Time, activity bool) Entry {
-	e := Entry{Timestamp: at, Level: level, Message: m.Redact(message)}
+	return m.addEntry(Entry{Timestamp: at, Level: level, Message: m.Redact(message)}, activity)
+}
+
+func (m *Monitor) addEntry(e Entry, activity bool) Entry {
 	m.state.Logs = boundedAppend(m.state.Logs, e, LogLimit)
 	if activity {
 		m.state.Activity = boundedAppend(m.state.Activity, e, ActivityLimit)
@@ -163,6 +166,10 @@ func (m *Monitor) Emit(e domain.RuntimeEvent) {
 		}
 	case domain.HeartbeatSent:
 		s.LastHeartbeat = e.At
+	case domain.CommandReceived:
+		m.addEntry(Entry{Timestamp: e.At, Level: "info", Message: "Print command received | payload=" + m.redactFull(e.Value)}, false)
+		m.notify()
+		return
 	case domain.JobAccepted:
 		s.Stats.Received++
 		m.pending++
@@ -279,14 +286,18 @@ func (m *Monitor) SetPrinterSettings(settings domain.PrinterSettings, saved bool
 
 var credentialField = regexp.MustCompile(`(?i)["']?(password|passwd|username|access_token|refresh_token|authorization|api[_-]?key|token|pairing_code)["']?\s*[:=]\s*(?:(?:bearer|basic)\s+[^\s,;|]+|"[^"]*"|'[^']*'|[^\s,;|]+)`)
 
-func (m *Monitor) Redact(message string) string {
+func (m *Monitor) redactFull(message string) string {
 	for _, secret := range m.secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[REDACTED]")
 		}
 	}
 	message = credentialField.ReplaceAllString(message, "$1=[REDACTED]")
-	message = clean(message)
+	return clean(message)
+}
+
+func (m *Monitor) Redact(message string) string {
+	message = m.redactFull(message)
 	if len(message) > 2048 {
 		message = string([]rune(message)[:min(len([]rune(message)), 1024)]) + "…"
 	}

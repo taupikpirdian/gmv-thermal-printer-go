@@ -39,6 +39,7 @@ func (p *JobProcessor) SetObserver(observer domain.RuntimeObserver) { p.observer
 
 // Accept persists admission before the MQTT delivery can be acknowledged.
 func (p *JobProcessor) Accept(raw []byte, retained bool) error {
+	domain.Observe(p.observer, domain.RuntimeEvent{Kind: domain.CommandReceived, Value: string(raw)})
 	job, err := DecodePrintJob(raw, p.device, p.allowLegacy, retained)
 	if err != nil {
 		if job.DeviceID == p.device && safeID(job.JobID) {

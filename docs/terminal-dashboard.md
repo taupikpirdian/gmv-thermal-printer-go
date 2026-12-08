@@ -33,7 +33,7 @@ The main panel uses real observation metadata: processing starts at the existing
 
 In interactive mode, standard application logging is redirected to this sink and never writes over the dashboard. Headless mode additionally writes structured JSON records to stderr. Stdin/stdout must both be interactive TTYs; otherwise, or with `-headless`/`TERM=dumb`, the dashboard is disabled. `-show-device-id` bypasses the dashboard/logger and retains its machine-readable UUID output.
 
-The monitor accepts operational metadata, not invoice bodies. It strips terminal control characters, removes credentials/query parameters from displayed broker URLs, redacts the configured password and common credential fields (including JSON and authorization header formats), and caps message length. Neither pairing codes nor sensitive invoice payloads are forwarded by producers.
+The monitor accepts operational metadata and full incoming print commands. Before validation, each command produces a `Print command received | payload=...` detailed record in the Logs view, rotating files and headless output. These payload records are not truncated and do not enter Recent Activity. It strips terminal control characters, removes credentials/query parameters from displayed broker URLs, redacts the configured password and common credential fields (including JSON and authorization header formats), and caps ordinary message length. Payload records bypass the length cap while retaining credential redaction and control-character cleanup.
 
 ## Dependencies
 
