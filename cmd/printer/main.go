@@ -130,7 +130,7 @@ func run() (runErr error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	controls := &agentControls{mqtt: mqttAgent, pairing: pairingPoller, printerStatus: printerStatus, monitor: runtime, cancel: cancel, printerSettings: printerSettings}
+	controls := &agentControls{mqtt: mqttAgent, pairing: pairingPoller, printerStatus: printerStatus, monitor: runtime, cancel: cancel, printerSettings: printerSettings, testPrint: func() domain.PrintOutcome { return processor.TestPrint(ctx) }}
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
@@ -158,6 +158,7 @@ func run() (runErr error) {
 }
 
 type agentControls struct {
+	testPrint       func() domain.PrintOutcome
 	mqtt            interface{ Reconnect() }
 	pairing         interface{ Refresh() }
 	printerStatus   interface{ Refresh() }
@@ -165,6 +166,17 @@ type agentControls struct {
 	cancel          context.CancelFunc
 	once            sync.Once
 	printerSettings *application.PrinterSettingsService
+}
+
+func (c *agentControls) TestPrint() domain.PrintOutcome {
+	if c.testPrint == nil {
+		return domain.PrintOutcome{Status: domain.JobFailed, Message: "Test print is unavailable"}
+	}
+	out := c.testPrint()
+	if c.printerStatus != nil {
+		c.printerStatus.Refresh()
+	}
+	return out
 }
 
 func (c *agentControls) Reconnect() {

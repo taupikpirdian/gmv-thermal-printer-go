@@ -74,6 +74,7 @@ type Monitor struct {
 	events              chan Entry
 	secrets             []string
 	connectionAttempts  uint64
+	printerDetail       string
 	pending, processing int64
 }
 
@@ -234,15 +235,32 @@ func (m *Monitor) Emit(e domain.RuntimeEvent) {
 		s.Stopping = true
 		level = "warn"
 		message = "Graceful shutdown requested; waiting for services"
+	case domain.TestPrintStarted:
+		message = "Test print started"
+		if s.Info.DryRun {
+			message = "Test print simulation started"
+		}
+	case domain.TestPrintFinished:
+		message = fmt.Sprintf("Test print finished | status=%s | reason=%s", e.Status, e.Value)
+		if e.Status == domain.JobFailed || e.Status == domain.JobUncertain {
+			level = "warn"
+		}
 	case domain.PrinterChanged:
 		if e.PrinterName != "" && e.PrinterName != s.PrinterSettings.PrinterName {
 			break
 		}
-		if s.Printer == clean(e.Value) {
+		if s.Printer == clean(e.Value) && m.printerDetail == clean(e.Detail) {
 			break
 		}
 		s.Printer = clean(e.Value)
-		message = "Printer status changed"
+		m.printerDetail = clean(e.Detail)
+		message = fmt.Sprintf("Printer status changed | printer_name=%q | status=%s", e.PrinterName, s.Printer)
+		if m.printerDetail != "" {
+			message += " | " + m.printerDetail
+		}
+		if s.Printer == "unknown" || s.Printer == "access_denied" || s.Printer == "not_installed" {
+			level = "warn"
+		}
 	case domain.PairingChanged:
 		s.Pairing = clean(e.Value)
 		if e.Value != "checking" {

@@ -23,6 +23,9 @@ func (m *Model) printPresentation() printState {
 	if m.stopping || s.Stopping {
 		return printState{"Shutting down...", "Waiting for active services to finish.", "warning"}
 	}
+	if m.testPrinting {
+		return printState{"Test print requested...", "Waiting for the printer to accept the test page.", "warning"}
+	}
 	if s.Stats.Processing > 0 {
 		if s.PrintPhase == domain.JobSubmitting && !s.Info.DryRun {
 			return printState{"Sending to printer...", "Submitting the prepared invoice to the printer.", "warning"}

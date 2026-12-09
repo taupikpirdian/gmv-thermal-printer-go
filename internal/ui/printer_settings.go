@@ -91,7 +91,7 @@ func (m *Model) insertPrinterText(text string) {
 }
 func (m *Model) savePrinterForm() tea.Cmd {
 	form := &m.printerForm
-	if form.saving {
+	if form.saving || m.testPrinting {
 		return nil
 	}
 	if _, ok := supportedPrinterIndex(form.values[0]); !ok {
@@ -130,6 +130,9 @@ func (m *Model) printerKey(key tea.KeyPressMsg) tea.Cmd {
 	defer m.ensurePrinterFieldVisible()
 	form := &m.printerForm
 	command := strings.ToLower(key.String())
+	if command == "ctrl+t" {
+		return m.startTestPrint()
+	}
 	if command == "ctrl+c" {
 		if form.saving {
 			m.quitAfterSave = true
@@ -295,6 +298,6 @@ func (m *Model) printerSettingsView() []string {
 		}
 		body = append(body, style.Render(form.message), "")
 	}
-	body = append(body, "Printer: Enter Open / Select · ↑↓ Choose", "Tab Next field · Ctrl+U Clear number", "Ctrl+S Save · Esc Close list / Cancel")
+	body = append(body, "Printer: Enter Open / Select · ↑↓ Choose", "Tab Next field · Ctrl+U Clear number", "Ctrl+S Save · Ctrl+T Test Print (saved settings) · Esc Cancel")
 	return strings.Split(card("PRINTER SETTINGS", body, width), "\n")
 }

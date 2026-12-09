@@ -2,6 +2,7 @@ package spooler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,15 +38,15 @@ func TestStatusMonitorTracksBothSelectedPrinterNames(t *testing.T) {
 	m.SetPrinterSettings(selected.Current(), false)
 	p := NewStatusMonitor(selected, false)
 	p.Observer = m
-	p.read = func(name string) string {
+	p.read = func(name string) printerObservation {
 		if name == "EPSON TM-U220 Receipt" {
-			return "offline"
+			return printerObservation{status: "offline"}
 		}
 		if name == "TM-U220IIB" {
-			return "paper_out"
+			return printerObservation{status: "paper_out"}
 		}
 		t.Fatal("unexpected printer name")
-		return "unknown"
+		return printerObservation{status: "unknown"}
 	}
 	p.update(selected.name, p.read(selected.name))
 	if p.Status() != "offline" || m.Snapshot().Printer != "offline" {
@@ -56,7 +57,7 @@ func TestStatusMonitorTracksBothSelectedPrinterNames(t *testing.T) {
 	if p.Status() != "unknown" {
 		t.Fatal("old printer status carried into newly selected printer")
 	}
-	p.update("EPSON TM-U220 Receipt", "printing")
+	p.update("EPSON TM-U220 Receipt", printerObservation{status: "printing"})
 	if p.Status() != "unknown" {
 		t.Fatal("late probe overwrote selected printer")
 	}
@@ -69,7 +70,11 @@ func TestStatusMonitorTracksBothSelectedPrinterNames(t *testing.T) {
 func TestStatusMonitorCancellationDoesNotWaitForBlockedDriver(t *testing.T) {
 	p := NewStatusMonitor(&selectedPrinter{name: "TM-U220IIB"}, false)
 	entered, release := make(chan struct{}), make(chan struct{})
-	p.read = func(string) string { close(entered); <-release; return "offline" }
+	p.read = func(string) printerObservation {
+		close(entered)
+		<-release
+		return printerObservation{status: "offline"}
+	}
 	defer close(release)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -90,7 +95,10 @@ func TestStatusMonitorCancellationDoesNotWaitForBlockedDriver(t *testing.T) {
 
 func TestStatusMonitorDryRunDoesNotAccessPrinter(t *testing.T) {
 	p := NewStatusMonitor(&selectedPrinter{name: "DO-NOT-OPEN"}, true)
-	p.read = func(string) string { t.Error("dry run accessed physical printer"); return "offline" }
+	p.read = func(string) printerObservation {
+		t.Error("dry run accessed physical printer")
+		return printerObservation{status: "offline"}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := p.Run(ctx); err != nil {
@@ -107,14 +115,34 @@ func TestPrinterSelectionRoundTripRestoresCachedStatus(t *testing.T) {
 	m.SetPrinterSettings(selected.Current(), true)
 	p := NewStatusMonitor(selected, false)
 	p.Observer = m
-	p.update(selected.name, "offline")
+	p.update(selected.name, printerObservation{status: "offline"})
 	selected.name = "TM-U220IIB"
 	m.SetPrinterSettings(selected.Current(), true)
 	selected.name = "EPSON TM-U220 Receipt"
 	m.SetPrinterSettings(selected.Current(), true)
 	// No probe for B finished; A still has the same cached result as before.
-	p.update(selected.name, "offline")
+	p.update(selected.name, printerObservation{status: "offline"})
 	if m.Snapshot().Printer != p.Status() || m.Snapshot().Printer != "offline" {
 		t.Fatal("switching A to B to A left the dashboard inconsistent with the status cache")
+	}
+}
+
+func TestPrinterObservationLogsUnknownCauseAndRecoveryWithoutRepeating(t *testing.T) {
+	selected := &selectedPrinter{name: "EPSON TM-U220 Receipt"}
+	m := monitor.New(monitor.Info{}, 0, nil)
+	m.SetPrinterSettings(selected.Current(), true)
+	p := NewStatusMonitor(selected, false)
+	p.Observer = m
+	failure := printerObservation{status: "unknown", detail: "GetPrinterW(level=6): access denied; GetPrinterW(level=2): access denied"}
+	p.update(selected.name, failure)
+	p.update(selected.name, failure)
+	logs := m.Snapshot().Logs
+	if len(logs) != 1 || logs[0].Level != "warn" || !strings.Contains(logs[0].Message, "access denied") || !strings.Contains(logs[0].Message, selected.name) {
+		t.Fatalf("missing or repeated diagnostic: %+v", logs)
+	}
+	p.update(selected.name, printerObservation{status: "idle (spooler)", detail: "source=GetPrinterW(level=2) | flags=0x00000000"})
+	s := m.Snapshot()
+	if s.Printer != "idle (spooler)" || p.Status() != s.Printer || len(s.Logs) != 2 || !strings.Contains(s.Logs[1].Message, "flags=0x00000000") {
+		t.Fatalf("missing recovery: %+v", s)
 	}
 }

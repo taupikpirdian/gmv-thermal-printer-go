@@ -20,6 +20,8 @@ const (
 	CommandReceived    RuntimeKind = "command_received"
 	CommandRejected    RuntimeKind = "command_rejected"
 	ServiceStopping    RuntimeKind = "service_stopping"
+	TestPrintStarted   RuntimeKind = "test_print_started"
+	TestPrintFinished  RuntimeKind = "test_print_finished"
 	PrinterChanged     RuntimeKind = "printer_changed"
 	PairingChanged     RuntimeKind = "pairing_changed"
 	PairingChecked     RuntimeKind = "pairing_checked"
@@ -35,6 +37,7 @@ type RuntimeEvent struct {
 	BrowserCount int
 	CheckedAt    time.Time
 	PrinterName  string
+	Detail       string
 }
 
 // RuntimeObserver must update bounded memory only and must not wait for consumers.

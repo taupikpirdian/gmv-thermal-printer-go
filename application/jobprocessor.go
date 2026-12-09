@@ -112,6 +112,8 @@ func (p *JobProcessor) print(payload domain.Payload) (out domain.PrintOutcome) {
 
 // A persistence error is fatal to this worker: never continue with uncertain state.
 func (p *JobProcessor) Run(ctx context.Context) error {
+	// Drain an active local test before service shutdown closes state and logging.
+	defer func() { p.processMu.Lock(); p.processMu.Unlock() }()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {

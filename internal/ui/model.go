@@ -38,23 +38,26 @@ type stoppedMsg struct{}
 type tickMsg time.Time
 
 type Model struct {
-	ctx                  context.Context
-	source               Source
-	controls             Controls
-	finished             <-chan struct{}
-	state                monitor.Snapshot
-	width, height        int
-	page                 page
-	scroll               int
-	followLogs           bool
-	now                  time.Time
-	stopping             bool
-	printerForm          printerForm
-	quitAfterSave        bool
-	copyClipboard        func(context.Context, string) error
-	copying, copyWarning bool
-	copyNotice           string
-	copyUntil            time.Time
+	ctx                            context.Context
+	source                         Source
+	controls                       Controls
+	finished                       <-chan struct{}
+	state                          monitor.Snapshot
+	width, height                  int
+	page                           page
+	scroll                         int
+	followLogs                     bool
+	now                            time.Time
+	stopping                       bool
+	printerForm                    printerForm
+	quitAfterSave                  bool
+	copyClipboard                  func(context.Context, string) error
+	copying, copyWarning           bool
+	copyNotice                     string
+	copyUntil                      time.Time
+	testPrinting, testPrintWarning bool
+	testPrintNotice                string
+	testPrintUntil                 time.Time
 }
 
 func New(ctx context.Context, source Source, controls Controls, finished <-chan struct{}) *Model {
@@ -89,6 +92,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tick()
 	case stoppedMsg:
 		return m, tea.Quit
+	case testPrintedMsg:
+		m.testPrintResult(msg)
 	case pairingCopiedMsg:
 		return m, m.pairingCopyResult(msg)
 	case printerSavedMsg:
@@ -120,6 +125,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.printerKey(msg)
 		}
 		switch strings.ToLower(msg.String()) {
+		case "t":
+			return m, m.startTestPrint()
 		case "c":
 			return m, m.copyPairingData()
 		case "p":

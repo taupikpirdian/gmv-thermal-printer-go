@@ -54,11 +54,12 @@ func activityStyle(e monitor.Entry) lipgloss.Style {
 func shortcuts(width int) string {
 	key := lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("8")).Foreground(lipgloss.Color("15")).Padding(0, 1)
 	options := []string{
-		key.Render("R") + " Reconnect   " + key.Render("D") + " Details   " + key.Render("L") + " Logs   " + key.Render("P") + " Printer   " + key.Render("C") + " Copy   " + key.Render("Q") + " Quit",
-		"R Reconnect  D Details  L Logs  P Printer  C Copy  Q Quit",
-		"R Reconnect  D Details  L Logs  P  C Copy  Q Quit",
-		"Q Quit  C Copy  P R D L",
-		"Q Quit  C P R D L",
+		key.Render("R") + " Reconnect   " + key.Render("D") + " Details   " + key.Render("L") + " Logs   " + key.Render("P") + " Printer   " + key.Render("T") + " Test Print   " + key.Render("C") + " Copy   " + key.Render("Q") + " Quit",
+		"R Reconnect  D Details  L Logs  P Printer  T Test Print  C Copy  Q Quit",
+		"R Reconnect  D Details  L Logs  P  T Test  C Copy  Q Quit",
+		"Q Quit  C Copy  T Test P R D L",
+		"Q Quit  C T Test P R D L",
+		"Q Quit T Test C P",
 	}
 	for _, option := range options {
 		if ansi.StringWidth(option) <= width {

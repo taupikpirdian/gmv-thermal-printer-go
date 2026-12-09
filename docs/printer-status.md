@@ -2,9 +2,9 @@
 
 The Windows agent reads the status of the printer selected in P — Printer Settings. Use the exact installed Windows queue name, such as `EPSON TM-U220 Receipt` or `TM-U220IIB`. Each agent still has one selected printer; no second queue or duplicate printing is introduced.
 
-`OpenPrinterW` opens a separate read handle. `GetPrinterW` level 6 returns the `PRINTER_INFO_6.dwStatus` bitmask. No printer bytes, test pages or status commands are written. Status checking does not reuse the handle that submits invoices.
+`OpenPrinterW` opens a separate read handle. `GetPrinterW` level 6 returns the `PRINTER_INFO_6.dwStatus` bitmask. If level 6 fails, the agent reads `PRINTER_INFO_2.Status` with a bounded buffer as a fallback. No printer bytes, test pages or status commands are written. Status checking does not reuse the handle that submits invoices.
 
-Checks run at startup and every five seconds after completion, plus manual Reconnect and profile saves. Status snapshots are cached so UI rendering and MQTT heartbeats never call the Windows driver directly. Every completed observation refreshes monitor state; only changed displayed statuses add log/activity entries. A selection change resets the displayed state to unknown and discards late observations for the previous name.
+Checks run at startup and every five seconds after completion, plus manual Reconnect and profile saves. Status snapshots are cached so UI rendering and MQTT heartbeats never call the Windows driver directly. Every completed observation refreshes monitor state; only changed statuses or diagnostics add log/activity entries. Logs include the queue name, status source and raw status flags; failed calls include the Winspool operation and Windows error, and a blocked call reports its timeout. A selection change resets the displayed state to unknown and discards late observations for the previous name.
 
 | Display | Reported condition |
 | --- | --- |

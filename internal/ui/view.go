@@ -83,14 +83,21 @@ func (m *Model) View() tea.View {
 		}
 		hint = notice
 	}
+	if m.testPrinting || m.testPrintNotice != "" && time.Now().Before(m.testPrintUntil) {
+		style := good
+		if m.testPrinting || m.testPrintWarning {
+			style = warning
+		}
+		hint = style.Render(m.testPrintNotice)
+	}
 	footer := shortcuts(w)
 	if m.page == printerSettingsPage {
-		footer = "Tab Next  Enter Next / Save  Ctrl+S Save  Esc Cancel"
+		footer = "Tab Next  Enter Next / Save  Ctrl+S Save  Ctrl+T Test Print  Esc Cancel"
 		if w < 54 {
-			footer = "Ctrl+S Save  Esc Cancel"
+			footer = "Ctrl+S Save  Ctrl+T Test Print  Esc Cancel"
 		}
 		if w < 24 {
-			footer = "^S Save  Esc Cancel"
+			footer = "^S Save ^T Test Esc Back"
 		}
 	}
 	lines = append(lines, muted.Render(hint), footer)

@@ -1,6 +1,8 @@
 package spooler
 
 import (
+	"fmt"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -13,31 +15,41 @@ var (
 	closeStatusPrinter = statusSpooler.NewProc("ClosePrinter")
 )
 
-func queryPrinterStatus(name string) string {
+func queryPrinterObservation(name string) printerObservation {
 	if name == "" {
-		return "not_installed"
+		return printerObservation{status: "not_installed", detail: "no printer selected"}
 	}
 	encoded, err := windows.UTF16PtrFromString(name)
 	if err != nil {
-		return "unknown"
+		return printerObservation{status: "unknown", detail: "invalid printer name encoding"}
 	}
 	var handle windows.Handle
 	ok, _, callErr := openStatusPrinter.Call(uintptr(unsafe.Pointer(encoded)), uintptr(unsafe.Pointer(&handle)), 0)
 	if ok == 0 {
 		if callErr == windows.ERROR_INVALID_PRINTER_NAME {
-			return "not_installed"
+			return printerObservation{status: "not_installed", detail: fmt.Sprintf("OpenPrinterW: %v", callErr)}
 		}
 		if callErr == windows.ERROR_ACCESS_DENIED {
-			return "access_denied"
+			return printerObservation{status: "access_denied", detail: fmt.Sprintf("OpenPrinterW: %v", callErr)}
 		}
-		return "unknown"
+		return printerObservation{status: "unknown", detail: fmt.Sprintf("OpenPrinterW: %v", callErr)}
 	}
 	defer closeStatusPrinter.Call(uintptr(handle))
-	// PRINTER_INFO_6 contains a single DWORD; no pointer-bearing buffer is needed.
-	var flags, needed uint32
-	ok, _, _ = getStatusPrinter.Call(uintptr(handle), 6, uintptr(unsafe.Pointer(&flags)), unsafe.Sizeof(flags), uintptr(unsafe.Pointer(&needed)))
-	if ok == 0 {
-		return "unknown"
+	flags, source, err := readPrinterFlags(func(level uint32, buffer []byte) (uint32, error) {
+		var address *byte
+		if len(buffer) > 0 {
+			address = &buffer[0]
+		}
+		var needed uint32
+		ok, _, callErr := getStatusPrinter.Call(uintptr(handle), uintptr(level), uintptr(unsafe.Pointer(address)), uintptr(len(buffer)), uintptr(unsafe.Pointer(&needed)))
+		runtime.KeepAlive(buffer)
+		if ok == 0 {
+			return needed, callErr
+		}
+		return needed, nil
+	}, int(unsafe.Sizeof(uintptr(0))))
+	if err != nil {
+		return printerObservation{status: "unknown", detail: err.Error()}
 	}
-	return windowsPrinterStatus(flags)
+	return printerObservation{status: windowsPrinterStatus(flags), detail: fmt.Sprintf("source=%s | flags=0x%08x", source, flags)}
 }
