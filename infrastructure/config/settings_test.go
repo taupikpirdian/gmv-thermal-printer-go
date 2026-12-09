@@ -57,3 +57,15 @@ func TestOffsiteDefaultAndExplicitZero(t *testing.T) {
 		t.Fatal("explicit OFFSITE=0 was replaced by XML")
 	}
 }
+
+func TestNewInstallationHasNoImplicitQueue(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("PRINTER_NAME", "")
+	s, err := LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PrinterName != "" {
+		t.Fatalf("auto-selected %q", s.PrinterName)
+	}
+}

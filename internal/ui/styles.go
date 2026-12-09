@@ -32,7 +32,7 @@ func status(text string) string {
 		return working.Render(text)
 	case "loading...", "connecting", "reconnecting", "reconnecting...", "stopping", "dry run", "enabled", "code_ready", "paused", "waiting", "manual_feed", "power_save", "toner_low":
 		return warning.Render(text)
-	case "disconnected", "offline", "failed", "error", "uncertain", "paper_out", "paper_jam", "cover_open", "not_installed", "access_denied":
+	case "disconnected", "offline", "failed", "error", "uncertain", "paper_out", "paper_jam", "cover_open", "not_installed", "not_configured", "access_denied":
 		return bad.Render(text)
 	case "unknown", "unavailable", "inactive", "unpaired", "disabled", "never":
 		return muted.Render(text)

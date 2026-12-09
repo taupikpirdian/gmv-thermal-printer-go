@@ -158,3 +158,38 @@ func TestSubmissionObservationOnlyChangesPresentationPhase(t *testing.T) {
 		t.Fatal("submission was mistaken for physical success")
 	}
 }
+
+func TestPrinterStatusDoesNotLogChangingDetailsAtEveryPoll(t *testing.T) {
+	m := New(Info{}, 0, nil)
+	m.SetPrinterSettings(domain.PrinterSettings{PrinterName: "Custom"}, true)
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "Custom", Value: "printing", Detail: "flags=0x400"})
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "Custom", Value: "printing", Detail: "flags=0x600"})
+	if len(m.Snapshot().Logs) != 1 {
+		t.Fatal("same status logged twice")
+	}
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "Custom", Value: "offline"})
+	logs := m.Snapshot().Logs
+	if len(logs) != 2 || logs[1].Level != "warn" || !strings.Contains(logs[1].Message, "previous=printing") {
+		t.Fatal("missing warning transition", logs)
+	}
+}
+
+func TestPrinterStatusDetailAppearingLaterDoesNotCreateAnotherTransition(t *testing.T) {
+	m := New(Info{}, 0, nil)
+	m.SetPrinterSettings(domain.PrinterSettings{PrinterName: "Custom"}, true)
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "Custom", Value: "ready"})
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "Custom", Value: "ready", Detail: "source=GetPrinterW"})
+	if len(m.Snapshot().Logs) != 1 {
+		t.Fatal("unchanged status created another transition")
+	}
+}
+
+func TestLateUnconfiguredObservationCannotOverwriteSelectedQueue(t *testing.T) {
+	m := New(Info{}, 0, nil)
+	m.SetPrinterSettings(domain.PrinterSettings{PrinterName: "Custom"}, true)
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: "Custom", Value: "ready"})
+	m.Emit(domain.RuntimeEvent{Kind: domain.PrinterChanged, Value: "not_configured"})
+	if m.Snapshot().Printer != "ready" {
+		t.Fatal("late empty-queue observation replaced selected queue status")
+	}
+}

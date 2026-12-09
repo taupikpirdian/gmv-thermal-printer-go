@@ -54,3 +54,12 @@ func TestPrinterFlagsRejectsInvalidFallbackBufferSizes(t *testing.T) {
 		}
 	}
 }
+
+func TestPrinterFlagsRejectsSuccessfulButIncompleteDriverReply(t *testing.T) {
+	for _, size := range []uint32{0, 1, 3} {
+		_, _, err := readPrinterFlags(func(level uint32, buffer []byte) (uint32, error) { return size, nil }, 8)
+		if err == nil {
+			t.Fatalf("incomplete driver status %d treated as ready", size)
+		}
+	}
+}

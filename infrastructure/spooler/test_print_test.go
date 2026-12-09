@@ -59,3 +59,15 @@ func TestTestPageWrapsToSelectedPaperWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestDryRunTestPrintWithoutConfiguredQueue(t *testing.T) {
+	// Blank selection still needs the normal paper settings for rendering.
+	p := ManagedPrinter{Settings: staticTestSettings{domain.PrinterSettings{PaperWidth: 42}}, DryRun: true}
+	if out := p.TestPrint(); out.Status != domain.JobSubmitted {
+		t.Fatal(out)
+	}
+}
+
+type staticTestSettings struct{ profile domain.PrinterSettings }
+
+func (s staticTestSettings) Current() domain.PrinterSettings { return s.profile }

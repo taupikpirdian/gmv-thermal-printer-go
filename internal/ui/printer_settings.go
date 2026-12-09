@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,14 +19,27 @@ type PrinterSettingsControls interface {
 	PrinterSettings() domain.PrinterSettings
 	SavePrinterSettings(domain.PrinterSettings) error
 }
+type PrinterDiscoveryControls interface {
+	DiscoverPrinters(context.Context) ([]domain.DiscoveredPrinter, error)
+}
+type printersDiscoveredMsg struct {
+	id       uint64
+	printers []domain.DiscoveredPrinter
+	err      error
+}
 type printerForm struct {
-	values         [3]string
-	active, cursor int
-	saving, failed bool
-	warning        bool
-	message        string
-	printerOpen    bool
-	printerChoice  int
+	printers          []domain.DiscoveredPrinter
+	scanning, scanned bool
+	discoveryError    string
+	scanID            uint64
+	currentName       string
+	values            [3]string
+	active, cursor    int
+	saving, failed    bool
+	warning           bool
+	message           string
+	printerOpen       bool
+	printerChoice     int
 }
 type printerSavedMsg struct{ err error }
 
@@ -31,35 +47,75 @@ const printerSettingsCaption = "Save locally. New jobs use the saved settings."
 
 var printerFieldLabels = [3]string{"Printer name", "Paper width (character columns)", "OFFSITE / legacy padding"}
 
-var supportedPrinters = [2]string{"EPSON TM-U220 Receipt", "TM-U220IIB"}
-
-func supportedPrinterIndex(name string) (int, bool) {
-	for i, option := range supportedPrinters {
-		if name == option {
+func (f *printerForm) printerIndex(name string) (int, bool) {
+	for i, printer := range f.printers {
+		if printer.Name == name {
 			return i, true
 		}
 	}
 	return 0, false
 }
 
+func (m *Model) refreshPrinters() tea.Cmd {
+	f := &m.printerForm
+	if f.scanning || f.saving {
+		return nil
+	}
+	m.discoverySeq++
+	f.scanID = m.discoverySeq
+	f.scanning = true
+	f.discoveryError = ""
+	id := f.scanID
+	controls, ok := m.controls.(PrinterDiscoveryControls)
+	ctx := m.ctx
+	return func() tea.Msg {
+		if !ok {
+			return printersDiscoveredMsg{id: id, err: errors.New("printer discovery is unavailable")}
+		}
+		scanCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		printers, err := controls.DiscoverPrinters(scanCtx)
+		return printersDiscoveredMsg{id: id, printers: printers, err: err}
+	}
+}
+func (m *Model) printersDiscovered(msg printersDiscoveredMsg) {
+	f := &m.printerForm
+	if m.page != printerSettingsPage || msg.id != f.scanID {
+		return
+	}
+	f.scanning = false
+	f.scanned = true
+	if msg.err != nil {
+		f.discoveryError = msg.err.Error()
+		f.printers = nil
+		return
+	}
+	f.printers = msg.printers
+	f.printerChoice, _ = f.printerIndex(f.values[0])
+	m.ensurePrinterFieldVisible()
+}
+
 func (f *printerForm) selectPrinter() {
-	f.values[0] = supportedPrinters[f.printerChoice]
+	if f.scanning || f.discoveryError != "" || f.printerChoice < 0 || f.printerChoice >= len(f.printers) {
+		return
+	}
+	f.values[0] = f.printers[f.printerChoice].Name
 	f.printerOpen = false
 	f.message = ""
 	f.failed, f.warning = false, false
 }
 
-func (m *Model) openPrinterSettings() {
+func (m *Model) openPrinterSettings() tea.Cmd {
 	controls, ok := m.controls.(PrinterSettingsControls)
 	if !ok {
-		return
+		return nil
 	}
 	profile := controls.PrinterSettings()
-	m.printerForm = printerForm{values: [3]string{profile.PrinterName, strconv.Itoa(profile.PaperWidth), strconv.Itoa(profile.Offsite)}, cursor: len([]rune(profile.PrinterName))}
-	m.printerForm.printerChoice, _ = supportedPrinterIndex(profile.PrinterName)
+	m.printerForm = printerForm{values: [3]string{profile.PrinterName, strconv.Itoa(profile.PaperWidth), strconv.Itoa(profile.Offsite)}, cursor: len([]rune(profile.PrinterName)), currentName: profile.PrinterName}
 	m.page = printerSettingsPage
 	m.scroll = 0
 	m.ensurePrinterFieldVisible()
+	return m.refreshPrinters()
 }
 func (m *Model) insertPrinterText(text string) {
 	form := &m.printerForm
@@ -94,9 +150,9 @@ func (m *Model) savePrinterForm() tea.Cmd {
 	if form.saving || m.testPrinting {
 		return nil
 	}
-	if _, ok := supportedPrinterIndex(form.values[0]); !ok {
+	if _, ok := form.printerIndex(form.values[0]); !ok || form.scanning || form.discoveryError != "" {
 		form.failed = true
-		form.message = "Choose EPSON TM-U220 Receipt or TM-U220IIB from the printer list."
+		form.message = "Choose an installed printer from the list; press R to refresh."
 		return nil
 	}
 	width, err := strconv.Atoi(strings.TrimSpace(form.values[1]))
@@ -111,7 +167,7 @@ func (m *Model) savePrinterForm() tea.Cmd {
 		form.message = "OFFSITE must be a number between 0 and 200."
 		return nil
 	}
-	profile := domain.PrinterSettings{PrinterName: strings.TrimSpace(form.values[0]), PaperWidth: width, Offsite: offsite}
+	profile := domain.PrinterSettings{PrinterName: form.values[0], PaperWidth: width, Offsite: offsite}
 	if err := profile.Validate(); err != nil {
 		form.failed = true
 		form.message = err.Error()
@@ -145,14 +201,21 @@ func (m *Model) printerKey(key tea.KeyPressMsg) tea.Cmd {
 	if form.saving {
 		return nil
 	}
+	if command == "r" {
+		return m.refreshPrinters()
+	}
 	if form.active == 0 {
 		if form.printerOpen {
 			switch command {
 			case "up", "left":
-				form.printerChoice = (form.printerChoice + len(supportedPrinters) - 1) % len(supportedPrinters)
+				if len(form.printers) > 0 {
+					form.printerChoice = (form.printerChoice + len(form.printers) - 1) % len(form.printers)
+				}
 				return nil
 			case "down", "right":
-				form.printerChoice = (form.printerChoice + 1) % len(supportedPrinters)
+				if len(form.printers) > 0 {
+					form.printerChoice = (form.printerChoice + 1) % len(form.printers)
+				}
 				return nil
 			case "enter", "space", " ":
 				form.selectPrinter()
@@ -168,7 +231,7 @@ func (m *Model) printerKey(key tea.KeyPressMsg) tea.Cmd {
 		} else {
 			switch command {
 			case "enter", "space", " ", "up", "down":
-				form.printerChoice, _ = supportedPrinterIndex(form.values[0])
+				form.printerChoice, _ = form.printerIndex(form.values[0])
 				form.printerOpen = true
 				return nil
 			case "esc", "tab", "shift+tab", "ctrl+s":
@@ -261,6 +324,13 @@ func (m *Model) printerSettingsView() []string {
 		body = append(body, ansi.Truncate(labelStyle.Render(label), usable, "…"))
 		value := form.values[i]
 		if i == 0 {
+			if value == "" {
+				value = "Not Configured"
+			} else if form.scanned && !form.scanning && form.discoveryError == "" {
+				if _, found := form.printerIndex(value); !found {
+					value += " (Not Installed)"
+				}
+			}
 			value += " ▾"
 		}
 		if i == form.active && i > 0 {
@@ -277,8 +347,27 @@ func (m *Model) printerSettingsView() []string {
 			value = string(runes[start:form.cursor]) + lipgloss.NewStyle().Reverse(true).Render(cursor) + string(runes[rest:])
 		}
 		body = append(body, ansi.Truncate("› "+value, usable, "…"))
-		if i == 0 && form.printerOpen {
-			for choice, name := range supportedPrinters {
+		if i == 0 {
+			if form.scanning {
+				body = append(body, warning.Render("Scanning Windows printers..."))
+			} else if form.discoveryError != "" {
+				body = append(body, bad.Render(form.discoveryError))
+			} else if form.scanned && len(form.printers) == 0 {
+				body = append(body, warning.Render("No printers registered. Press R to refresh."))
+			}
+		}
+		if i == 0 && form.printerOpen && !form.scanning {
+			for choice, printer := range form.printers {
+				name := printer.Name
+				if printer.PortName != "" {
+					name += "  " + printer.PortName
+				}
+				if printer.Default {
+					name += " [default]"
+				}
+				if printer.Name == form.currentName {
+					name += " [current]"
+				}
 				option := "    " + name
 				if choice == form.printerChoice {
 					option = bold.Render("  > " + name)
@@ -298,6 +387,6 @@ func (m *Model) printerSettingsView() []string {
 		}
 		body = append(body, style.Render(form.message), "")
 	}
-	body = append(body, "Printer: Enter Open / Select · ↑↓ Choose", "Tab Next field · Ctrl+U Clear number", "Ctrl+S Save · Ctrl+T Test Print (saved settings) · Esc Cancel")
+	body = append(body, "Printer: Enter Open / Select · ↑↓ Choose · R Refresh", "Tab Next field · Ctrl+U Clear number", "Ctrl+S Save · Ctrl+T Test Print (saved settings) · Esc Cancel")
 	return strings.Split(card("PRINTER SETTINGS", body, width), "\n")
 }

@@ -75,6 +75,7 @@ type Monitor struct {
 	secrets             []string
 	connectionAttempts  uint64
 	printerDetail       string
+	printerObserved     bool
 	pending, processing int64
 }
 
@@ -246,19 +247,21 @@ func (m *Monitor) Emit(e domain.RuntimeEvent) {
 			level = "warn"
 		}
 	case domain.PrinterChanged:
-		if e.PrinterName != "" && e.PrinterName != s.PrinterSettings.PrinterName {
+		if e.PrinterName != s.PrinterSettings.PrinterName {
 			break
 		}
-		if s.Printer == clean(e.Value) && m.printerDetail == clean(e.Detail) {
+		if s.Printer == clean(e.Value) && m.printerObserved {
 			break
 		}
+		m.printerObserved = true
+		previous := s.Printer
 		s.Printer = clean(e.Value)
 		m.printerDetail = clean(e.Detail)
-		message = fmt.Sprintf("Printer status changed | printer_name=%q | status=%s", e.PrinterName, s.Printer)
+		message = fmt.Sprintf("Printer status changed | printer_name=%q | previous=%s | current=%s", e.PrinterName, previous, s.Printer)
 		if m.printerDetail != "" {
 			message += " | " + m.printerDetail
 		}
-		if s.Printer == "unknown" || s.Printer == "access_denied" || s.Printer == "not_installed" {
+		if s.Printer == "unknown" || s.Printer == "access_denied" || s.Printer == "not_installed" || s.Printer == "offline" || s.Printer == "paper_out" || s.Printer == "paper_jam" || s.Printer == "paused" || s.Printer == "error" || s.Printer == "not_configured" {
 			level = "warn"
 		}
 	case domain.PairingChanged:
@@ -326,8 +329,13 @@ func (m *Monitor) DropLog() { m.mu.Lock(); defer m.mu.Unlock(); m.state.DroppedL
 func (m *Monitor) SetPrinterSettings(settings domain.PrinterSettings, saved bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state.PrinterSettings.PrinterName != "" && m.state.PrinterSettings.PrinterName != settings.PrinterName {
+	if m.state.PrinterSettings.PrinterName != settings.PrinterName {
+		m.printerDetail = ""
+		m.printerObserved = false
 		m.state.Printer = "unknown"
+	}
+	if settings.PrinterName == "" {
+		m.state.Printer = "not_configured"
 	}
 	m.state.PrinterSettings = settings
 	m.state.PrinterSettingsSaved = saved

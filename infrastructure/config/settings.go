@@ -73,9 +73,6 @@ func LoadSettings() (Settings, error) {
 			}
 		}
 	}
-	if s.PrinterName == "" {
-		s.PrinterName = "EPSON TM-U220 Receipt"
-	}
 	if s.PaperWidth == 0 {
 		s.PaperWidth = 42
 	}

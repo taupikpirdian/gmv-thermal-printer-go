@@ -17,16 +17,22 @@ type StatusMonitor struct {
 	dryRun       bool
 	read         func(string) printerObservation
 	refresh      chan struct{}
+	changes      chan struct{}
 	mu           sync.RWMutex
 	name, status string
 }
 
 func NewStatusMonitor(settings PrinterSettingsSource, dryRun bool) *StatusMonitor {
-	return &StatusMonitor{Settings: settings, dryRun: dryRun, read: queryPrinterObservation, refresh: make(chan struct{}, 1), status: "unknown"}
+	return &StatusMonitor{Settings: settings, dryRun: dryRun, read: queryPrinterObservation, refresh: make(chan struct{}, 1), status: "unknown", changes: make(chan struct{}, 1)}
 }
+
+func (p *StatusMonitor) Changes() <-chan struct{} { return p.changes }
 
 func (p *StatusMonitor) Status() string {
 	name := p.Settings.Current().PrinterName
+	if name == "" {
+		return "not_configured"
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if name != p.name {
@@ -48,8 +54,15 @@ func (p *StatusMonitor) update(name string, observation printerObservation) {
 		return
 	}
 	p.mu.Lock()
+	changed := p.name != name || p.status != status
 	p.name, p.status = name, status
 	p.mu.Unlock()
+	if changed {
+		select {
+		case p.changes <- struct{}{}:
+		default:
+		}
+	}
 	// Republish each observation: a selection change can reset the dashboard
 	// even if the cached result for this printer has not changed.
 	domain.Observe(p.Observer, domain.RuntimeEvent{Kind: domain.PrinterChanged, PrinterName: name, Value: status, Detail: observation.detail})
@@ -105,20 +118,17 @@ func windowsPrinterStatus(flags uint32) string {
 		mask   uint32
 		status string
 	}{
-		{0x80 | 0x1000, "offline"},
-		{0x10, "paper_out"}, {0x8, "paper_jam"}, {0x400000, "cover_open"},
-		{0x1, "paused"},
-		{0x2 | 0x4 | 0x40 | 0x800 | 0x40000 | 0x80000 | 0x100000 | 0x200000, "error"},
+		{0x10, "paper_out"}, {0x8, "paper_jam"},
+		{0x2 | 0x4 | 0x20 | 0x40 | 0x800 | 0x20000 | 0x40000 | 0x80000 | 0x100000 | 0x200000 | 0x400000, "error"},
+		{0x80 | 0x1000, "offline"}, {0x1, "paused"},
 		{0x800000, "unknown"}, {0x400, "printing"},
-		{0x100 | 0x200 | 0x4000, "busy"}, {0x8000 | 0x10000, "initializing"},
-		{0x20, "manual_feed"}, {0x2000, "waiting"}, {0x1000000, "power_save"}, {0x20000, "toner_low"},
 	} {
 		if flags&condition.mask != 0 {
 			return condition.status
 		}
 	}
 	if flags == 0 {
-		return "idle (spooler)"
+		return "ready"
 	}
 	return "unknown"
 }

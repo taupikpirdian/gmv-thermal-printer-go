@@ -10,7 +10,7 @@ import (
 
 // RenderTestPage exercises the selected width and ESC/POS text formatting.
 func RenderTestPage(profile domain.PrinterSettings, at time.Time) ([]byte, error) {
-	if err := profile.Validate(); err != nil {
+	if err := profile.ValidateInitial(); err != nil {
 		return nil, err
 	}
 	var buffer bytes.Buffer

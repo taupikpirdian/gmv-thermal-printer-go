@@ -3,7 +3,6 @@ package application
 import (
 	"errors"
 	"other/go-printer-termal/domain"
-	"strings"
 	"sync"
 )
 
@@ -14,21 +13,25 @@ type PrinterSettingsRepository interface {
 type PrinterSettingsService struct {
 	updateMu      sync.Mutex
 	mu            sync.RWMutex
+	validateQueue func(string) error
 	repo          PrinterSettingsRepository
 	current       domain.PrinterSettings
 	saved, closed bool
 }
 
-func NewPrinterSettings(repo PrinterSettingsRepository, fallback domain.PrinterSettings) (*PrinterSettingsService, error) {
+func NewPrinterSettings(repo PrinterSettingsRepository, fallback domain.PrinterSettings, validators ...func(string) error) (*PrinterSettingsService, error) {
 	current, saved := repo.PrinterSettings()
 	if !saved {
 		current = fallback
 	}
-	current.PrinterName = strings.TrimSpace(current.PrinterName)
-	if err := current.Validate(); err != nil {
+	if err := current.ValidateInitial(); err != nil {
 		return nil, err
 	}
-	return &PrinterSettingsService{repo: repo, current: current, saved: saved}, nil
+	s := &PrinterSettingsService{repo: repo, current: current, saved: saved}
+	if len(validators) > 0 {
+		s.validateQueue = validators[0]
+	}
+	return s, nil
 }
 func (s *PrinterSettingsService) Current() domain.PrinterSettings {
 	s.mu.RLock()
@@ -37,7 +40,6 @@ func (s *PrinterSettingsService) Current() domain.PrinterSettings {
 }
 func (s *PrinterSettingsService) Saved() bool { s.mu.RLock(); defer s.mu.RUnlock(); return s.saved }
 func (s *PrinterSettingsService) Save(settings domain.PrinterSettings) error {
-	settings.PrinterName = strings.TrimSpace(settings.PrinterName)
 	if err := settings.Validate(); err != nil {
 		return err
 	}
@@ -45,6 +47,11 @@ func (s *PrinterSettingsService) Save(settings domain.PrinterSettings) error {
 	defer s.updateMu.Unlock()
 	if s.closed {
 		return errors.New("printer settings are closing; restart the agent to edit them")
+	}
+	if s.validateQueue != nil {
+		if err := s.validateQueue(settings.PrinterName); err != nil {
+			return err
+		}
 	}
 	err := s.repo.SavePrinterSettings(settings)
 	if err != nil && !errors.Is(err, domain.ErrCommitUncertain) {

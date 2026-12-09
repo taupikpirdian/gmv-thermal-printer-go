@@ -50,6 +50,7 @@ type Model struct {
 	now                            time.Time
 	stopping                       bool
 	printerForm                    printerForm
+	discoverySeq                   uint64
 	quitAfterSave                  bool
 	copyClipboard                  func(context.Context, string) error
 	copying, copyWarning           bool
@@ -96,6 +97,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.testPrintResult(msg)
 	case pairingCopiedMsg:
 		return m, m.pairingCopyResult(msg)
+	case printersDiscoveredMsg:
+		m.printersDiscovered(msg)
 	case printerSavedMsg:
 		m.printerForm.saving = false
 		m.printerForm.warning = false
@@ -103,13 +106,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.printerForm.failed = false
 			m.printerForm.warning = true
 			m.printerForm.message = "Applied. Local save unconfirmed; verify after restart."
+			m.printerForm.currentName = m.printerForm.values[0]
 			m.state = m.source.Snapshot()
 		} else if msg.err != nil {
 			m.printerForm.failed = true
-			m.printerForm.message = "Could not save. Previous settings remain active."
+			m.printerForm.message = "Could not save. Previous settings remain active. " + msg.err.Error()
 		} else {
 			m.printerForm.failed = false
 			m.printerForm.message = "Saved locally. Applies to the next print job."
+			m.printerForm.currentName = m.printerForm.values[0]
 			m.state = m.source.Snapshot()
 		}
 		if m.quitAfterSave && !m.stopping {
@@ -131,7 +136,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.copyPairingData()
 		case "p":
 			if !m.stopping && !m.state.Stopping {
-				m.openPrinterSettings()
+				return m, m.openPrinterSettings()
 			}
 		case "q", "ctrl+c":
 			if !m.stopping {

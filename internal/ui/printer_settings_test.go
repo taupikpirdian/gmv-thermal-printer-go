@@ -2,6 +2,7 @@ package ui
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"context"
 	"errors"
 	"github.com/charmbracelet/x/ansi"
 	"other/go-printer-termal/domain"
@@ -11,11 +12,22 @@ import (
 
 type printerControls struct {
 	testControls
-	profile domain.PrinterSettings
-	saves   int
-	fail    bool
+	profile      domain.PrinterSettings
+	saves        int
+	fail         bool
+	printers     []domain.DiscoveredPrinter
+	discoveryErr error
 }
 
+func (c *printerControls) DiscoverPrinters(context.Context) ([]domain.DiscoveredPrinter, error) {
+	if c.discoveryErr != nil {
+		return nil, c.discoveryErr
+	}
+	if c.printers != nil {
+		return c.printers, nil
+	}
+	return []domain.DiscoveredPrinter{{Name: "EPSON TM-U220 Receipt", PortName: "USB001"}, {Name: "TM-U220IIB", PortName: "USB002"}}, nil
+}
 func (c *printerControls) PrinterSettings() domain.PrinterSettings { return c.profile }
 func (c *printerControls) SavePrinterSettings(profile domain.PrinterSettings) error {
 	c.saves++
@@ -29,7 +41,10 @@ func settingsModel() (*Model, *printerControls) {
 	m, _, _ := testModel()
 	c := &printerControls{profile: domain.PrinterSettings{PrinterName: "EPSON TM-U220 Receipt", PaperWidth: 42, Offsite: 8}}
 	m.controls = c
-	m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if cmd != nil {
+		m.Update(cmd())
+	}
 	return m, c
 }
 func editValue(m *Model, value string) {
@@ -151,14 +166,14 @@ func TestPrinterDropdownListsOnlySupportedNamesAndRejectsFreeText(t *testing.T) 
 func TestPrinterDropdownPreservesSavedSelectionAndRequiresSupportedChoice(t *testing.T) {
 	m, c := settingsModel()
 	c.profile.PrinterName = "TM-U220IIB"
-	m.openPrinterSettings()
+	m.Update(m.openPrinterSettings()())
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.printerForm.values[0] != "TM-U220IIB" {
 		t.Fatal("saved selection changed on opening dropdown")
 	}
 	c.profile.PrinterName = "Legacy printer"
-	m.openPrinterSettings()
+	m.Update(m.openPrinterSettings()())
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if cmd != nil || c.saves != 0 || !m.printerForm.failed {
 		t.Fatal("unsupported printer should require explicit selection before saving")
@@ -198,5 +213,73 @@ func TestDashboardShowsPrinterNameAndKeepsTuningInDetails(t *testing.T) {
 		if !strings.Contains(details, want) {
 			t.Fatalf("details missing %q", want)
 		}
+	}
+}
+
+func TestDiscoveryRefreshPreservesMissingQueueAndListsCustomUnicode(t *testing.T) {
+	m, c := settingsModel()
+	c.printers = []domain.DiscoveredPrinter{{Name: "Kasir 日本語", PortName: "USB009", Default: true}, {Name: "Virtual PDF", PortName: "PORTPROMPT:"}}
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	if cmd == nil || !m.printerForm.scanning {
+		t.Fatal("refresh did not scan asynchronously")
+	}
+	if c.reconnects != 0 {
+		t.Fatal("refresh reconnected MQTT")
+	}
+	m.Update(cmd())
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	view := strings.Join(m.printerSettingsView(), "\n")
+	for _, want := range []string{"Not Installed", "Kasir 日本語", "USB009", "default", "Virtual PDF"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	if m.printerForm.values[0] != c.profile.PrinterName {
+		t.Fatal("scan auto-selected default queue")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, save := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if save == nil {
+		t.Fatal("Unicode queue rejected")
+	}
+	m.Update(save())
+	if c.profile.PrinterName != "Kasir 日本語" {
+		t.Fatal("wrong queue saved")
+	}
+}
+
+func TestDiscoveryEmptyAndErrorCannotOverwritePreviousProfile(t *testing.T) {
+	for _, err := range []error{nil, errors.New("Print Spooler unavailable")} {
+		m, c := settingsModel()
+		original := c.profile
+		c.printers = []domain.DiscoveredPrinter{}
+		c.discoveryErr = err
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		m.Update(cmd())
+		_, save := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		if save != nil || c.profile != original {
+			t.Fatal("unavailable queue saved")
+		}
+		view := strings.Join(m.printerSettingsView(), "\n")
+		want := "No printers registered"
+		if err != nil {
+			want = err.Error()
+		}
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing state %s", want)
+		}
+	}
+}
+
+func TestStaleDiscoveryCannotReplaceNewScan(t *testing.T) {
+	m, c := settingsModel()
+	old := m.openPrinterSettings()
+	c.printers = []domain.DiscoveredPrinter{{Name: "New queue"}}
+	latest := m.openPrinterSettings()
+	m.Update(latest())
+	c.printers = []domain.DiscoveredPrinter{{Name: "Stale queue"}}
+	m.Update(old())
+	if len(m.printerForm.printers) != 1 || m.printerForm.printers[0].Name != "New queue" {
+		t.Fatal("late scan replaced current list")
 	}
 }

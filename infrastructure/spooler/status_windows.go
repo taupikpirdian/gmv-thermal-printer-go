@@ -1,6 +1,9 @@
+//go:build windows
+
 package spooler
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"unsafe"
@@ -17,22 +20,14 @@ var (
 
 func queryPrinterObservation(name string) printerObservation {
 	if name == "" {
-		return printerObservation{status: "not_installed", detail: "no printer selected"}
+		return printerObservation{status: "not_configured", detail: "Choose a printer in P — Printer Settings"}
 	}
-	encoded, err := windows.UTF16PtrFromString(name)
+	handle, err := openPrinterHandle(name)
 	if err != nil {
-		return printerObservation{status: "unknown", detail: "invalid printer name encoding"}
-	}
-	var handle windows.Handle
-	ok, _, callErr := openStatusPrinter.Call(uintptr(unsafe.Pointer(encoded)), uintptr(unsafe.Pointer(&handle)), 0)
-	if ok == 0 {
-		if callErr == windows.ERROR_INVALID_PRINTER_NAME {
-			return printerObservation{status: "not_installed", detail: fmt.Sprintf("OpenPrinterW: %v", callErr)}
+		if errors.Is(err, windows.ERROR_INVALID_PRINTER_NAME) {
+			return printerObservation{status: "not_installed", detail: err.Error() + "; select an installed queue in P — Printer Settings"}
 		}
-		if callErr == windows.ERROR_ACCESS_DENIED {
-			return printerObservation{status: "access_denied", detail: fmt.Sprintf("OpenPrinterW: %v", callErr)}
-		}
-		return printerObservation{status: "unknown", detail: fmt.Sprintf("OpenPrinterW: %v", callErr)}
+		return printerObservation{status: "unknown", detail: err.Error()}
 	}
 	defer closeStatusPrinter.Call(uintptr(handle))
 	flags, source, err := readPrinterFlags(func(level uint32, buffer []byte) (uint32, error) {

@@ -21,9 +21,9 @@ func TestWindowsPrinterStatusMapping(t *testing.T) {
 		flags uint32
 		want  string
 	}{
-		{0, "idle (spooler)"}, {0x80, "offline"}, {0x10, "paper_out"}, {0x8, "paper_jam"},
-		{0x400000, "cover_open"}, {1, "paused"}, {2, "error"}, {0x400, "printing"},
-		{0x200, "busy"}, {0x8000, "initializing"}, {0x800000, "unknown"},
+		{0, "ready"}, {0x80, "offline"}, {0x10, "paper_out"}, {0x8, "paper_jam"},
+		{0x400000, "error"}, {1, "paused"}, {2, "error"}, {0x400, "printing"},
+		{0x200, "unknown"}, {0x8000, "unknown"}, {0x800000, "unknown"},
 		{0x80 | 0x400, "offline"}, {0x10 | 0x400, "paper_out"}, {0x80000000, "unknown"},
 	} {
 		if got := windowsPrinterStatus(tc.flags); got != tc.want {
@@ -140,9 +140,50 @@ func TestPrinterObservationLogsUnknownCauseAndRecoveryWithoutRepeating(t *testin
 	if len(logs) != 1 || logs[0].Level != "warn" || !strings.Contains(logs[0].Message, "access denied") || !strings.Contains(logs[0].Message, selected.name) {
 		t.Fatalf("missing or repeated diagnostic: %+v", logs)
 	}
-	p.update(selected.name, printerObservation{status: "idle (spooler)", detail: "source=GetPrinterW(level=2) | flags=0x00000000"})
+	p.update(selected.name, printerObservation{status: "ready", detail: "source=GetPrinterW(level=2) | flags=0x00000000"})
 	s := m.Snapshot()
-	if s.Printer != "idle (spooler)" || p.Status() != s.Printer || len(s.Logs) != 2 || !strings.Contains(s.Logs[1].Message, "flags=0x00000000") {
+	if s.Printer != "ready" || p.Status() != s.Printer || len(s.Logs) != 2 || !strings.Contains(s.Logs[1].Message, "flags=0x00000000") {
 		t.Fatalf("missing recovery: %+v", s)
+	}
+}
+
+func TestStatusFaultsTakePriorityOverActivity(t *testing.T) {
+	for _, flags := range []uint32{0x2 | 0x400, 0x20 | 0x400, 0x20000 | 0x400, 0x400000 | 0x400} {
+		if got := windowsPrinterStatus(flags); got != "error" {
+			t.Fatalf("flags %x: %s", flags, got)
+		}
+	}
+	p := NewStatusMonitor(&selectedPrinter{}, false)
+	if p.Status() != "not_configured" {
+		t.Fatal("empty selection must be not_configured")
+	}
+}
+
+func TestStatusChangesAreCoalescedAndIndependentFromReads(t *testing.T) {
+	selected := &selectedPrinter{name: "Custom"}
+	p := NewStatusMonitor(selected, false)
+	p.update(selected.name, printerObservation{status: "ready"})
+	select {
+	case <-p.Changes():
+	default:
+		t.Fatal("no heartbeat notification")
+	}
+	p.update(selected.name, printerObservation{status: "ready", detail: "new flags"})
+	select {
+	case <-p.Changes():
+		t.Fatal("duplicate heartbeat notification")
+	default:
+	}
+	p.update(selected.name, printerObservation{status: "offline"})
+	p.update(selected.name, printerObservation{status: "paper_out"})
+	select {
+	case <-p.Changes():
+	default:
+		t.Fatal("lost notification")
+	}
+	select {
+	case <-p.Changes():
+		t.Fatal("changes not coalesced")
+	default:
 	}
 }

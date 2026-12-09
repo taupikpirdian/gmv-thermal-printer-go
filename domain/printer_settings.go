@@ -25,6 +25,18 @@ func (s PrinterSettings) Validate() error {
 			return errors.New("printer name cannot contain control characters")
 		}
 	}
+	return s.validateLayout()
+}
+
+// ValidateInitial permits an unconfigured installation without inventing a queue.
+func (s PrinterSettings) ValidateInitial() error {
+	if s.PrinterName != "" {
+		return s.Validate()
+	}
+	return s.validateLayout()
+}
+
+func (s PrinterSettings) validateLayout() error {
 	if s.PaperWidth < 10 || s.PaperWidth > 200 {
 		return errors.New("paper width must be between 10 and 200 character columns")
 	}
@@ -32,4 +44,13 @@ func (s PrinterSettings) Validate() error {
 		return errors.New("OFFSITE must be between 0 and 200")
 	}
 	return nil
+}
+
+// DiscoveredPrinter describes an installed queue, never a model alias.
+type DiscoveredPrinter struct {
+	Name       string
+	DriverName string
+	PortName   string
+	Status     string
+	Default    bool
 }

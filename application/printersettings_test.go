@@ -9,6 +9,7 @@ import (
 )
 
 type settingsRepo struct {
+	writes           int
 	fail             bool
 	resultErr        error
 	entered, release chan struct{}
@@ -18,6 +19,7 @@ func (*settingsRepo) PrinterSettings() (domain.PrinterSettings, bool) {
 	return domain.PrinterSettings{}, false
 }
 func (r *settingsRepo) SavePrinterSettings(domain.PrinterSettings) error {
+	r.writes++
 	if r.entered != nil {
 		close(r.entered)
 		<-r.release
@@ -129,4 +131,54 @@ func TestConcurrentPrinterSettingsSnapshots(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestQueueValidationRejectsBeforePersistence(t *testing.T) {
+	repo := &settingsRepo{}
+	original := domain.PrinterSettings{PrinterName: "Old", PaperWidth: 42}
+	service, err := NewPrinterSettings(repo, original, func(name string) error { return errors.New("OpenPrinterW: missing queue") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Save(domain.PrinterSettings{PrinterName: "Removed", PaperWidth: 42}); err == nil {
+		t.Fatal("missing queue accepted")
+	}
+	if service.Current() != original || service.Saved() || repo.writes != 0 {
+		t.Fatal("validation failure replaced previous profile")
+	}
+}
+
+func TestExactQueueNameSurvivesSaveAndRestart(t *testing.T) {
+	store, err := localstate.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	name := "  Kasir 日本語 🖨  "
+	validated := ""
+	service, err := NewPrinterSettings(store, domain.PrinterSettings{PaperWidth: 42}, func(n string) error { validated = n; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := domain.PrinterSettings{PrinterName: name, PaperWidth: 42}
+	if err := service.Save(profile); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewPrinterSettings(store, domain.PrinterSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if validated != name || reloaded.Current().PrinterName != name {
+		t.Fatal("queue name normalized")
+	}
+}
+
+func TestInitialUnconfiguredPrinterCanStartButCannotBeSaved(t *testing.T) {
+	service, err := NewPrinterSettings(&settingsRepo{}, domain.PrinterSettings{PaperWidth: 42, Offsite: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Save(service.Current()); err == nil {
+		t.Fatal("empty selection persisted")
+	}
 }

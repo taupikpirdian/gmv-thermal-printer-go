@@ -2,7 +2,6 @@ package localstate
 
 import (
 	"other/go-printer-termal/domain"
-	"strings"
 )
 
 func (s *Store) PrinterSettings() (domain.PrinterSettings, bool) {
@@ -14,7 +13,6 @@ func (s *Store) PrinterSettings() (domain.PrinterSettings, bool) {
 	return *s.state.Printer, true
 }
 func (s *Store) SavePrinterSettings(settings domain.PrinterSettings) error {
-	settings.PrinterName = strings.TrimSpace(settings.PrinterName)
 	if err := settings.Validate(); err != nil {
 		return err
 	}

@@ -520,3 +520,43 @@ func TestRefusedSubscriptionNeverReportsOnline(t *testing.T) {
 		}
 	}
 }
+
+func TestPrinterChangePublishesExistingHeartbeatWhileMQTTStaysConnected(t *testing.T) {
+	b := startBroker(t)
+	store, err := localstate.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	changes := make(chan struct{}, 1)
+	cfg := b.config(store.DeviceID())
+	cfg.HeartbeatInterval = time.Hour
+	cfg.PrinterChanges = changes
+	cfg.PrinterStatus = func() string { return "offline" }
+	agent, err := New(cfg, store, func([]byte, bool) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- agent.Run(ctx) }()
+	defer func() { cancel(); receive(t, done) }()
+	receive(t, b.subscriptions)
+	for {
+		if strings.HasSuffix(receive(t, b.publishes).TopicName, "/status") {
+			break
+		}
+	}
+	changes <- struct{}{}
+	msg := receive(t, b.publishes)
+	if msg.TopicName != "gmv/printer/"+store.DeviceID()+"/heartbeat" || msg.Retain {
+		t.Fatal("changed heartbeat contract")
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["printer_status"] != "offline" || payload["mqtt_connected"] != true || !agent.Ready() {
+		t.Fatal("printer fault disconnected MQTT", payload)
+	}
+}

@@ -26,6 +26,7 @@ type Config struct {
 	DryRun                           bool
 	RootCAs                          *x509.CertPool
 	PrinterStatus                    func() string
+	PrinterChanges                   <-chan struct{}
 	Observer                         domain.RuntimeObserver
 }
 type Outbox interface {
@@ -278,21 +279,35 @@ func (a *Agent) session(ctx context.Context) (sessionErr error) {
 		defer workers.Done()
 		ticker := time.NewTicker(a.cfg.HeartbeatInterval)
 		defer ticker.Stop()
+		var lastSent time.Time
 		for {
 			select {
 			case <-workerCtx.Done():
 				return
 			case <-ticker.C:
-				if err := a.publish(workerCtx, c, "heartbeat", false, a.heartbeat()); err != nil {
-					signal(err)
-					return
+			case <-a.cfg.PrinterChanges:
+				// Coalesce rapid transitions. Only this heartbeat worker waits;
+				// connection management, admission and printing remain independent.
+				if delay := time.Second - time.Since(lastSent); delay > 0 {
+					timer := time.NewTimer(delay)
+					select {
+					case <-workerCtx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
 				}
-				a.mu.Lock()
-				a.lastHeartbeat = time.Now().UTC()
-				at := a.lastHeartbeat
-				a.mu.Unlock()
-				domain.Observe(a.cfg.Observer, domain.RuntimeEvent{Kind: domain.HeartbeatSent, At: at})
 			}
+			if err := a.publish(workerCtx, c, "heartbeat", false, a.heartbeat()); err != nil {
+				signal(err)
+				return
+			}
+			lastSent = time.Now()
+			a.mu.Lock()
+			a.lastHeartbeat = time.Now().UTC()
+			at := a.lastHeartbeat
+			a.mu.Unlock()
+			domain.Observe(a.cfg.Observer, domain.RuntimeEvent{Kind: domain.HeartbeatSent, At: at})
 		}
 	}()
 	go func() {

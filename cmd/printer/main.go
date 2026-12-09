@@ -58,11 +58,12 @@ func run() (runErr error) {
 	if !*dryRun && !spooler.Supported() {
 		return fmt.Errorf("physical printing requires Windows; use -dry-run on this platform")
 	}
+	catalog := spooler.NewCatalog()
 	settings, err := cfg.LoadSettings()
 	if err != nil {
 		return err
 	}
-	printerSettings, err := application.NewPrinterSettings(store, domain.PrinterSettings{PrinterName: settings.PrinterName, PaperWidth: settings.PaperWidth, Offsite: settings.Offsite})
+	printerSettings, err := application.NewPrinterSettings(store, domain.PrinterSettings{PrinterName: settings.PrinterName, PaperWidth: settings.PaperWidth, Offsite: settings.Offsite}, catalog.Validate)
 	if err != nil {
 		return fmt.Errorf("load printer settings: %w", err)
 	}
@@ -112,7 +113,7 @@ func run() (runErr error) {
 	mqttAgent, err := mqttclient.New(mqttclient.Config{
 		BrokerURL: options.BrokerURL, Username: options.Username, Password: options.Password,
 		DeviceID: store.DeviceID(), DeviceName: *deviceName, AppVersion: version,
-		HeartbeatInterval: options.HeartbeatInterval, RootCAs: options.RootCAs, PrinterStatus: printer.Status, DryRun: *dryRun,
+		HeartbeatInterval: options.HeartbeatInterval, RootCAs: options.RootCAs, PrinterStatus: printer.Status, PrinterChanges: printerStatus.Changes(), DryRun: *dryRun,
 		Observer: runtime,
 	}, store, processor.Accept)
 	if err != nil {
@@ -130,7 +131,7 @@ func run() (runErr error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	controls := &agentControls{mqtt: mqttAgent, pairing: pairingPoller, printerStatus: printerStatus, monitor: runtime, cancel: cancel, printerSettings: printerSettings, testPrint: func() domain.PrintOutcome { return processor.TestPrint(ctx) }}
+	controls := &agentControls{catalog: catalog, mqtt: mqttAgent, pairing: pairingPoller, printerStatus: printerStatus, monitor: runtime, cancel: cancel, printerSettings: printerSettings, testPrint: func() domain.PrintOutcome { return processor.TestPrint(ctx) }}
 	done := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
@@ -158,6 +159,7 @@ func run() (runErr error) {
 }
 
 type agentControls struct {
+	catalog         *spooler.Catalog
 	testPrint       func() domain.PrintOutcome
 	mqtt            interface{ Reconnect() }
 	pairing         interface{ Refresh() }
@@ -188,6 +190,15 @@ func (c *agentControls) Reconnect() {
 		c.printerStatus.Refresh()
 	}
 }
+func (c *agentControls) DiscoverPrinters(ctx context.Context) ([]domain.DiscoveredPrinter, error) {
+	printers, err := c.catalog.Discover(ctx)
+	if err != nil {
+		c.monitor.Log("error", fmt.Sprintf("Printer discovery failed | error=%q", err))
+		return nil, err
+	}
+	c.monitor.Log("info", fmt.Sprintf("Printer discovery completed | total=%d", len(printers)))
+	return printers, nil
+}
 func (c *agentControls) PrinterSettings() domain.PrinterSettings { return c.printerSettings.Current() }
 func (c *agentControls) SavePrinterSettings(settings domain.PrinterSettings) error {
 	if err := c.printerSettings.Save(settings); err != nil {
@@ -199,14 +210,14 @@ func (c *agentControls) SavePrinterSettings(settings domain.PrinterSettings) err
 			c.monitor.Log("warn", "Printer settings applied; local save durability is unconfirmed. Verify after restart.")
 			return err
 		}
-		c.monitor.Log("error", "Could not save printer settings; previous profile remains active")
+		c.monitor.Log("error", fmt.Sprintf("Printer selection rejected | printer_name=%q | error=%q | previous profile remains active", settings.PrinterName, err))
 		return err
 	}
 	c.monitor.SetPrinterSettings(c.printerSettings.Current(), true)
 	if c.printerStatus != nil {
 		c.printerStatus.Refresh()
 	}
-	c.monitor.Log("info", "Printer settings saved locally; new jobs use the updated profile")
+	c.monitor.Log("info", fmt.Sprintf("Printer selected | printer_name=%q | new jobs use the updated profile", settings.PrinterName))
 	return nil
 }
 func (c *agentControls) Shutdown() {
