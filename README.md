@@ -72,7 +72,10 @@ Use the same `-data-dir` option when inspecting a custom installation, and stop 
 
 ## Building and running on Windows
 
+The `vendor/` directory is generated locally and ignored by Git. Run `go mod vendor` after cloning or updating dependencies before using `-mod=vendor`.
+
 ```powershell
+go mod vendor
 go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 .\valas-print-midas.exe
 ```
@@ -112,7 +115,7 @@ Redirected input/output, system services and `TERM=dumb` automatically select he
 
 The operational dashboard puts the current print state beside concise device status, with a short Device ID and four numeric cards: Received, Pending, Processed (or Simulated in dry-run mode), and Failed. Full identity, MQTT connection details, QoS/TLS, reconnect attempts, legacy mode and duplicate counts are available under **D**. Main status distinguishes preparing an invoice, sending it to the printer, unverified spooler submission, simulation and failures. Failed/uncertain outcomes stay visible until new processing begins; recent submission/simulation messages return to waiting after ten seconds.
 
-Use **T — Test Print** on the dashboard, or **Ctrl+T** in Printer Settings, to print a short diagnostic slip using the saved printer name and paper width. Save any settings edits first. The slip includes the printer name, time, sample letters/numbers and bold text. Test printing works without MQTT pairing and runs one at a time with invoices. Results appear in the dashboard and Logs; spooler acceptance still requires checking the paper output. Dry Run renders the test page without accessing the printer. Local tests do not change invoice counters or send backend acknowledgements.
+Use **T — Test Print** on the dashboard, or **Ctrl+T** in Printer Settings, to print a short diagnostic slip using the saved printer name and paper width. Save any settings edits first. The slip follows the GMV printer test layout: company header, printer name, date/time with timezone, source and paper width, character samples, normal/bold text, and separate LEFT/CENTER/RIGHT alignment checks. It ends with END OF TEST PRINT, BUKAN BUKTI TRANSAKSI and GMV Printing Service, followed by paper feed and cut. Test printing works without MQTT pairing and runs one at a time with invoices. Results appear in the dashboard and Logs; spooler acceptance still requires checking the paper output. Dry Run renders the test page without accessing the printer. Local tests do not change invoice counters or send backend acknowledgements.
 
 Wide terminals use aligned panels; narrow terminals stack them with scrolling and two statistic columns. Header and shortcuts stay visible without padding large screens with blank space. Status labels use text plus green (connected/submitted), yellow (warning/reconnecting/dry-run), red (disconnected/failure) and gray (unknown/unavailable). Routine heartbeats update the timestamp without adding activity rows. Recent Activity shows at most five simple summaries, newest first, with fewer rows on short terminals; detailed logs retain at most 200 entries in memory.
 
@@ -141,6 +144,7 @@ A failure before state replacement keeps the previous profile active. If replace
 Both Intel and Apple Silicon Macs can build a Windows 64-bit executable:
 
 ```bash
+go mod vendor
 GOOS=windows GOARCH=amd64 go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 ```
 
@@ -153,6 +157,7 @@ Copy the executable and configured `.env` into the same folder on the Windows ca
 A native macOS build is also available for dry-run testing:
 
 ```bash
+go mod vendor
 go build -mod=vendor -o printer ./cmd/printer
 ./printer -dry-run
 ```
@@ -222,6 +227,7 @@ On Windows, use `-data-dir "$env:TEMP\gmv-agent-a"` and `-data-dir "$env:TEMP\gm
 Automated tests use temporary state, mock printers and an in-process TLS/WebSocket MQTT peer. They do not load the project's `.env`, contact production MQTT or access a physical printer:
 
 ```bash
+go mod vendor
 go test -mod=vendor -race ./...
 go vet -mod=vendor ./...
 GOOS=windows GOARCH=amd64 go build -mod=vendor -o /tmp/gmv-print-agent.exe ./cmd/printer

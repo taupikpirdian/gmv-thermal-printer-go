@@ -5,3 +5,6 @@
 /printer
 /.agent-data/
 /coverage.out
+
+# Generated Go dependencies
+/vendor/

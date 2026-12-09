@@ -16,26 +16,52 @@ func RenderTestPage(profile domain.PrinterSettings, at time.Time) ([]byte, error
 	var buffer bytes.Buffer
 	engine := escpos.NewEscposPrinter(&buffer)
 	engine.AppendRaw("\x1b@")
+	line := func(text string) { domain.PrintLeftAlignedText(engine, profile.PaperWidth, text) }
+	separator := func() {
+		engine.AlignLeft()
+		line(domain.RepeatRune('-', profile.PaperWidth))
+	}
 	engine.AlignCenter()
 	engine.BoldOn()
-	engine.AppendRaw("GMV TEST PRINT\n")
+	line("GARUDA MULTI VALASINDO")
+	line("PRINTER TEST")
 	engine.BoldOff()
-	engine.AlignLeft()
-	for _, line := range []string{
-		"Printer: " + profile.PrinterName,
-		"Time: " + at.Format("2006-01-02 15:04:05 MST"),
-		fmt.Sprintf("Paper width: %d columns", profile.PaperWidth),
-		"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-		"abcdefghijklmnopqrstuvwxyz",
-		"0123456789 .,:;!?+-*/()",
+	separator()
+	for _, text := range []string{
+		"Printer : " + profile.PrinterName,
+		"Date    : " + at.Format("02 Jan 2006"),
+		"Time    : " + at.Format("15:04:05 MST (UTC-07:00)"),
+		"Source  : GMV Print Agent",
+		fmt.Sprintf("Width   : %d columns", profile.PaperWidth),
 	} {
-		domain.PrintLeftAlignedText(engine, profile.PaperWidth, line)
+		line(text)
 	}
-	engine.AppendRaw(domain.RepeatRune('-', profile.PaperWidth) + "\n")
+	separator()
 	engine.BoldOn()
-	domain.PrintLeftAlignedText(engine, profile.PaperWidth, "Bold text / Teks tebal")
+	line("CHARACTER TEST")
 	engine.BoldOff()
-	domain.PrintLeftAlignedText(engine, profile.PaperWidth, "NOT A TRANSACTION")
+	line("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	line("abcdefghijklmnopqrstuvwxyz")
+	line("0123456789 !@#$%&*+-/()")
+	engine.NewLine()
+	line("Normal text")
+	engine.BoldOn()
+	line("Bold text")
+	engine.BoldOff()
+	separator()
+	engine.AlignLeft()
+	line("LEFT")
+	engine.AlignCenter()
+	line("CENTER")
+	engine.AlignRight()
+	line("RIGHT")
+	separator()
+	engine.AlignCenter()
+	engine.BoldOn()
+	line("END OF TEST PRINT")
+	engine.BoldOff()
+	line("BUKAN BUKTI TRANSAKSI")
+	line("GMV Printing Service")
 	engine.NewLines(2)
 	engine.Cut()
 	if err := engine.PrintAndFlush(); err != nil {

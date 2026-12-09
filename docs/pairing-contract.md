@@ -40,7 +40,9 @@ Accept: application/json
 | `browser_count` | integer, minimal 0 | Jumlah browser unik dengan pairing aktif ke agent tersebut |
 | `checked_at` | string RFC3339 UTC | Waktu backend menghitung jumlah tersebut |
 
-Semua field wajib. Jika tidak ada browser yang ter-pairing, tetap kembalikan `200 OK` dengan `browser_count: 0`.
+Ketiga field di atas wajib. Jika tidak ada browser yang ter-pairing, tetap kembalikan `200 OK` dengan `browser_count: 0`.
+
+Device yang belum terdaftar juga mengembalikan `200 OK` dengan `device_id` dari path dalam huruf kecil, `browser_count: 0`, `checked_at` saat pemeriksaan, dan field tambahan `message: "Data device tidak ditemukan."`. Endpoint ini tidak membuat record device. Agent menerima respons ini sebagai `unpaired`; pesan tambahan tidak mengubah alur cetak.
 
 Definisi perhitungan:
 
@@ -82,7 +84,6 @@ Untuk timeout/5xx, coba lagi setelah 30 detik. Untuk 429, tunggu sekurangnya `Re
 | --- | --- | --- |
 | 401 | `UNAUTHENTICATED` | Token tidak diberikan, tidak valid, atau telah dicabut |
 | 403 | `FORBIDDEN` | Key valid tetapi backend menolak akses berdasarkan kebijakan otorisasinya |
-| 404 | `DEVICE_NOT_FOUND` | Device tidak terdaftar |
 | 422 | `VALIDATION_ERROR` | `device_id` pada path bukan UUID yang valid |
 | 429 | `RATE_LIMITED` | Melebihi batas; sertakan header `Retry-After` dalam detik |
 | 500 | `INTERNAL_ERROR` | Gagal mengambil/menghitung data pairing |
@@ -93,7 +94,7 @@ Usulan batas: **10 request/menit/agent**. Error tidak boleh berisi token atau de
 ## Kriteria penerimaan backend
 
 1. Request menggunakan Device ID persisten agent pada path; key salah atau tidak diberikan harus ditolak. Shared key backend tidak boleh dianggap sebagai token yang terikat ke satu device.
-2. Tidak ada pairing menghasilkan `browser_count: 0`, bukan 404.
+2. Tidak ada pairing menghasilkan `browser_count: 0`, bukan 404. Device belum terdaftar menghasilkan `200 OK`, `browser_count: 0`, dan `message: "Data device tidak ditemukan."`, tanpa membuat record device.
 3. Tiga browser unik aktif menghasilkan `browser_count: 3`; tab atau record ganda tidak menambah jumlah.
 4. Pairing yang dicabut/dihapus/kedaluwarsa tidak dihitung. Browser offline yang pairing-nya aktif tetap dihitung.
 5. Respons memakai jumlah dari database saat request diproses, bukan angka tetap atau jumlah koneksi broker.

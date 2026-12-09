@@ -21,6 +21,8 @@ Checks run at startup and every five seconds after completion, plus manual Recon
 | `idle (spooler)` | No status bits reported; physical readiness is not verified |
 | `unknown` | Unsupported platform, dry run, query failure, unknown status bit, or a query taking longer than ten seconds |
 
+Dashboard and Details use the same status colors: green for `idle (spooler)`; cyan for `printing`, `busy`, and `initializing`; yellow for `paused`, `manual_feed`, `waiting`, `power_save`, and `toner_low`; red for `offline`, `paper_out`, `paper_jam`, `cover_open`, `error`, `not_installed`, and `access_denied`; gray for `unknown`. Green idle means the spooler reported no blocking condition, not verified physical readiness.
+
 Blocking conditions take precedence over activity: for example offline plus printing displays offline, and paper-out plus printing displays paper_out. The exact conditions available depend on the installed EPSON driver and its bidirectional USB status support. A powered-off or unplugged device may remain idle in the queue if the driver does not report the hardware change. Do not treat a zero status mask as a physical health check or a successful printed receipt.
 
 A driver query can block. Only one probe is in flight at a time; after ten seconds the cache becomes unknown while that same call remains pending. No additional probes accumulate. Shutdown can finish without waiting for a stuck query; its private handle is closed if the query returns, otherwise Windows releases process resources on exit. Saving settings and pressing Reconnect never run a driver call on the UI thread.
