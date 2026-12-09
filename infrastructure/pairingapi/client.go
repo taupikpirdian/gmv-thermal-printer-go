@@ -3,6 +3,8 @@ package pairingapi
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -63,19 +65,23 @@ func New(baseURL, apiKey string, httpClient *http.Client) (*Client, error) {
 
 func (c *Client) Lookup(ctx context.Context, deviceID string) (pairing.BrowserPairings, error) {
 	var result pairing.BrowserPairings
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/printer/agents/"+url.PathEscape(deviceID)+"/browser-pairings", nil)
+	endpoint := c.baseURL + "/api/v1/printer/agents/" + url.PathEscape(deviceID) + "/browser-pairings"
+	failure := func(reason string, status int) error {
+		return &pairing.LookupError{Endpoint: endpoint, Status: status, Reason: reason}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return result, errors.New("cannot create pairing API request")
+		return result, failure("cannot create request", 0)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
 	response, err := c.http.Do(req)
 	if err != nil {
-		return result, errors.New("pairing API connection failed")
+		return result, failure(connectionFailureReason(err), 0)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		failure := &pairing.LookupError{Status: response.StatusCode}
+		failure := &pairing.LookupError{Status: response.StatusCode, Endpoint: endpoint, Reason: http.StatusText(response.StatusCode)}
 		if response.StatusCode == http.StatusTooManyRequests {
 			value := response.Header.Get("Retry-After")
 			if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds >= 0 {
@@ -88,16 +94,55 @@ func (c *Client) Lookup(ctx context.Context, deviceID string) (pairing.BrowserPa
 	}
 	// Bound dependency output before decoding; a malformed response must not become zero.
 	data, err := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
-	if err != nil || len(data) > 64*1024 {
-		return result, errors.New("invalid pairing API response")
+	if err != nil {
+		return result, failure("response body read failed", response.StatusCode)
+	}
+	if len(data) > 64*1024 {
+		return result, failure("response exceeds 64 KiB", response.StatusCode)
 	}
 	var body struct {
 		DeviceID     string    `json:"device_id"`
 		BrowserCount *int      `json:"browser_count"`
 		CheckedAt    time.Time `json:"checked_at"`
 	}
-	if json.Unmarshal(data, &body) != nil || body.DeviceID != deviceID || body.BrowserCount == nil || *body.BrowserCount < 0 || body.CheckedAt.IsZero() {
-		return result, errors.New("invalid pairing API response")
+	if json.Unmarshal(data, &body) != nil {
+		return result, failure("invalid JSON or field types (expected device_id, browser_count, checked_at)", response.StatusCode)
+	}
+	if body.DeviceID != deviceID {
+		return result, failure("response device_id mismatch", response.StatusCode)
+	}
+	if body.BrowserCount == nil {
+		return result, failure("response browser_count missing or null", response.StatusCode)
+	}
+	if *body.BrowserCount < 0 {
+		return result, failure("response browser_count is negative", response.StatusCode)
+	}
+	if body.CheckedAt.IsZero() {
+		return result, failure("response checked_at missing or zero", response.StatusCode)
 	}
 	return pairing.BrowserPairings{BrowserCount: *body.BrowserCount, CheckedAt: body.CheckedAt}, nil
+}
+
+// Classify transport errors without logging raw errors, which can contain URLs or credentials.
+func connectionFailureReason(err error) string {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var invalidCert x509.CertificateInvalidError
+	var hostname x509.HostnameError
+	var network net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "request timeout"
+	case errors.Is(err, context.Canceled):
+		return "request canceled"
+	case errors.As(err, &dns):
+		return "DNS resolution failed"
+	case errors.As(err, &cert), errors.As(err, &unknownAuthority), errors.As(err, &invalidCert), errors.As(err, &hostname):
+		return "TLS certificate verification failed"
+	case errors.As(err, &network) && network.Timeout():
+		return "network timeout"
+	default:
+		return "connection failed (check server address, network, and TLS)"
+	}
 }

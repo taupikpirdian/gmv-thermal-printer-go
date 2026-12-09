@@ -2,9 +2,14 @@ package pairingapi
 
 import (
 	"context"
+	"crypto/x509"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"other/go-printer-termal/application/pairing"
+	"other/go-printer-termal/internal/monitor"
 	"strings"
 	"testing"
 )
@@ -72,5 +77,68 @@ func TestLookupDoesNotFollowRedirectsOrExposeServerErrors(t *testing.T) {
 				t.Fatalf("unsafe error/redirect handling: %v, calls=%d", err, calls)
 			}
 		})
+	}
+}
+
+func TestPairingFailureDiagnosticsReachLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		status              int
+		body, reason, retry string
+	}{
+		{"server", 503, "private-key backend internals", "Service Unavailable", "retry_in=30s"},
+		{"auth", 401, "private-key", "Unauthorized", "automatic_retry=false"},
+		{"rate limit", 429, "private-key", "Too Many Requests", "retry_in=1m30s"},
+		{"html response", 200, "<html>private-key</html>", "invalid JSON or field types", "retry_in=30s"},
+		{"missing count", 200, `{"device_id":"device-a","checked_at":"2026-12-08T14:00:00Z"}`, "browser_count missing", "retry_in=30s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "90")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, "private-key", server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := monitor.New(monitor.Info{}, 0, nil)
+			poller := pairing.BrowserPoller{DeviceID: "device-a", Backend: client, Observer: m}
+			poller.Check(context.Background())
+			logs := m.Snapshot().Logs
+			if len(logs) != 1 {
+				t.Fatalf("expected failure log, got %v", logs)
+			}
+			message := logs[0].Message
+			for _, want := range []string{server.URL + "/api/v1/printer/agents/device-a/browser-pairings", fmt.Sprintf("http_status=%d", tc.status), tc.reason, tc.retry, "duration=", "device_id=device-a"} {
+				if !strings.Contains(message, want) {
+					t.Errorf("missing %q in %s", want, message)
+				}
+			}
+			for _, secret := range []string{"private-key", "backend internals", "<html>"} {
+				if strings.Contains(message, secret) {
+					t.Errorf("unsafe log: %s", message)
+				}
+			}
+		})
+	}
+}
+
+func TestConnectionFailureClassification(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "request timeout"},
+		{context.Canceled, "request canceled"},
+		{&net.DNSError{Err: "private-key", Name: "private-key"}, "DNS resolution failed"},
+		{x509.UnknownAuthorityError{}, "TLS certificate verification failed"},
+		{errors.New("private-key"), "connection failed (check server address, network, and TLS)"},
+	} {
+		wrapped := fmt.Errorf("request: %w", tc.err)
+		if got := connectionFailureReason(wrapped); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
 	}
 }

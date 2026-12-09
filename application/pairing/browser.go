@@ -3,6 +3,7 @@ package pairing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -22,9 +23,23 @@ type BrowserBackend interface {
 type LookupError struct {
 	Status     int
 	RetryAfter time.Duration
+	Endpoint   string
+	Reason     string
 }
 
-func (e *LookupError) Error() string { return "pairing API request failed" }
+func (e *LookupError) Error() string {
+	message := "pairing API request failed"
+	if e.Endpoint != "" {
+		message += fmt.Sprintf(" | endpoint=%s", e.Endpoint)
+	}
+	if e.Status != 0 {
+		message += fmt.Sprintf(" | http_status=%d", e.Status)
+	}
+	if e.Reason != "" {
+		message += " | reason=" + e.Reason
+	}
+	return message
+}
 
 type BrowserPoller struct {
 	DeviceID    string
@@ -59,6 +74,7 @@ func (p *BrowserPoller) Check(ctx context.Context) (delay time.Duration, stop bo
 	p.retryUntil = time.Time{}
 	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	started := time.Now()
 	result, err := p.Backend.Lookup(requestCtx, p.DeviceID)
 	if ctx.Err() != nil {
 		return delay, true
@@ -76,6 +92,15 @@ func (p *BrowserPoller) Check(ctx context.Context) (delay time.Duration, stop bo
 				p.retryUntil = time.Now().Add(delay)
 				reason = "Pairing check rate limited; retry scheduled"
 			}
+			reason += " | " + failure.Error()
+		} else {
+			reason += " | reason=unexpected backend failure"
+		}
+		reason += fmt.Sprintf(" | device_id=%s | duration=%s", p.DeviceID, time.Since(started).Round(time.Millisecond))
+		if stop {
+			reason += " | automatic_retry=false"
+		} else {
+			reason += fmt.Sprintf(" | retry_in=%s", delay)
 		}
 		domain.Observe(p.Observer, domain.RuntimeEvent{Kind: domain.PairingCheckFailed, Value: reason})
 		return delay, stop
