@@ -1,8 +1,10 @@
 package application
 
 import (
+	"fmt"
 	"other/go-printer-termal/domain"
 	"strings"
+	"unicode/utf8"
 )
 
 type PrintInvoiceUseCase struct {
@@ -10,127 +12,144 @@ type PrintInvoiceUseCase struct {
 }
 
 func (uc PrintInvoiceUseCase) Execute(p PrinterEngine, payload domain.Payload) error {
+	width := uc.PaperWidth
+	if width <= 0 {
+		width = 48
+	}
+	line := domain.RepeatRune('-', width)
+
 	if payload.Logo != "" {
 		_ = p.PrintImageURLScaled(payload.Logo, 200)
 	}
-
 	p.AlignCenter()
-	p.Size(2, 2)
 	p.BoldOn()
-	p.AppendRaw(payload.MerchantName + "\n")
-	p.SizeReset()
+	p.AppendRaw(strings.ToUpper(payload.MerchantName) + "\n")
 	p.BoldOff()
-
-	p.AlignCenter()
-	p.AppendRaw("Authorized Money Changer \n")
-	p.SizeReset()
-	p.BoldOff()
-
-	p.AlignCenter()
-	p.AppendRaw("No Izin: " + payload.Header.BusinessLicenseNumber + "\n")
-	p.SizeReset()
-	p.BoldOff()
-
-	p.AlignCenter()
-	p.AppendRaw("Tgl Terbit: " + payload.Header.BusinessLicenseDate + "\n")
-	p.SizeReset()
-	p.BoldOff()
-
-	if payload.AdvanceHeader {
-		p.AlignCenter()
-		domain.PrintLeftAlignedText(p, uc.PaperWidth, payload.Header.Address)
-		p.AppendRaw(payload.Header.Phone + "\n")
-		p.NewLines(1)
-	} else {
-		p.NewLines(1)
-	}
-
-	p.AlignCenter()
-	p.Size(2, 2)
-	p.BoldOn()
-	p.AppendRaw(payload.Header.Title + "\n")
-	p.SizeReset()
-	p.BoldOff()
+	p.AppendRaw("Telp. " + payload.Header.Phone + "\n")
 	p.NewLine()
-
-	p.AlignLeft()
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "No. Transaksi    :", payload.NoOrder)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Tgl. Transaksi   :", payload.Tanggal)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Pelanggan        :", payload.CustomerName)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "No CIF           :", payload.CustomerID)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "No ID            :", "")
-	p.AppendRaw("Alamat\n")
-	domain.PrintLeftAlignedText(p, uc.PaperWidth, payload.CustomerAddress)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "No. Telp         :", payload.CustomerPhone)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Tujuan Transaksi :", payload.TransactionPurpose)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Sumber Dana      :", payload.SourceOfFund)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Catatan          :", payload.Notes)
-	p.NewLines(2)
-
-	p.AlignLeft()
-	p.Size(1, 1)
+	title := payload.Header.Title
+	if payload.TypeTransaction == "purchase" {
+		title = "NOTA PEMBELIAN"
+	} else if payload.TypeTransaction == "selling" {
+		title = "NOTA PENJUALAN"
+	} else if title == "" {
+		title = "NOTA"
+	}
 	p.BoldOn()
-	p.AppendRaw("Detail Pesanan\n")
+	p.AppendRaw(strings.ToUpper(title) + "\n")
 	p.BoldOff()
-	p.AppendRaw(domain.RepeatRune('-', uc.PaperWidth) + "\n")
 
+	p.AlignLeft()
+	domain.PrintInvoiceItem(p, width, "No.", payload.NoOrder)
+	domain.PrintInvoiceItem(p, width, "Tgl.", payload.Tanggal)
+	p.NewLine()
+	p.AppendRaw("Kepada Yth.\n")
+	p.BoldOn()
+	p.AppendRaw(strings.ToUpper(payload.CustomerName) + "\n")
+	p.BoldOff()
+	if payload.CustomerPhone != "" && payload.CustomerPhone != "-" {
+		p.AppendRaw(payload.CustomerPhone + "\n")
+	}
+	p.AppendRaw(line + "\n")
+
+	p.AlignLeft()
+	p.AppendRaw(invoiceTableRow(width, []string{"Valuta", "Jumlah", "Kurs", "Subtotal"}) + "\n")
+	p.AppendRaw(line + "\n")
 	for _, d := range payload.DetailOrder {
-		amountStr := domain.FormatNumberID(int64(d.Amount.(float64)))
-		totalStr := domain.FormatNumberID(int64(d.Total.(float64)))
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Currency :", d.Currency)
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Amount   :", amountStr)
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Rate     :", d.Rate)
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Total    :", "Rp "+totalStr)
-		p.AppendRaw(domain.RepeatRune('-', uc.PaperWidth) + "\n")
+		amount := numberValue(d.Amount)
+		total := numberValue(d.Total)
+		currency := d.Currency
+		if d.Denom != "" {
+			currency += " " + d.Denom
+		}
+		p.AppendRaw(invoiceTableRow(width, []string{currency, domain.FormatNumberID(amount), d.Rate, domain.FormatNumberID(total)}) + "\n")
 	}
-	p.NewLine()
-
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Sub Total :", "Rp "+domain.FormatNumberID(payload.SubTotal))
-	if payload.Ongkir != 0 {
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Ongkir    :", "Rp "+domain.FormatNumberID(payload.Ongkir))
+	p.AppendRaw(line + "\n")
+	domain.PrintInvoiceItem(p, width, "TOTAL", domain.FormatNumberID(payload.Total))
+	p.AppendRaw(line + "\n")
+	p.AppendRaw("PEMBAYARAN\n")
+	for _, payment := range payload.SummaryPayment {
+		item, ok := payment.(map[string]any)
+		if !ok {
+			continue
+		}
+		method, _ := item["metode"].(string)
+		if method == "Cash" {
+			method = "Kas"
+		}
+		amount := numberValue(item["amount"])
+		domain.PrintInvoiceItem(p, width, method, domain.FormatNumberID(amount))
 	}
-	if payload.Pajak != 0 {
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Pajak     :", "Rp "+domain.FormatNumberID(payload.Pajak))
+	if len(payload.SummaryPayment) == 0 {
+		method := strings.ReplaceAll(payload.MetodePembayaran, "Cash", "Kas")
+		domain.PrintInvoiceItem(p, width, method, domain.FormatNumberID(payload.MoneyReceived))
 	}
-	if payload.Diskon != 0 {
-		domain.PrintInvoiceItem(p, uc.PaperWidth, "Diskon    :", "Rp "+domain.FormatNumberID(payload.Diskon))
+	p.AppendRaw(line + "\n")
+
+	domain.PrintInvoiceItem(p, width, "Sumber Dana", payload.SourceOfFund)
+	purposeLabel := "Tujuan Trans"
+	domain.PrintInvoiceItem(p, width, purposeLabel, payload.TransactionPurpose)
+	if payload.TypeTransaction != "purchase" && payload.Footer.Statement != "" {
+		p.AppendRaw(line + "\n")
+		domain.PrintLeftAlignedText(p, width, payload.Footer.Statement)
 	}
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Total     :", "Rp "+domain.FormatNumberID(payload.Total))
-	p.AppendRaw(domain.RepeatRune('-', uc.PaperWidth) + "\n")
-
-	p.BoldOn()
-	p.AppendRaw("Pembayaran\n")
-	p.BoldOff()
-	p.AlignLeft()
-	p.AppendRaw("Metode Pembayaran :\n")
-	domain.PrintLeftAlignedText(p, uc.PaperWidth, payload.MetodePembayaran)
-	p.NewLine()
-	p.AppendRaw(domain.RepeatRune('-', uc.PaperWidth) + "\n")
-
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Pembayaran :", "Rp "+domain.FormatNumberID(payload.MoneyReceived))
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "Kembalian  :", "Rp "+domain.FormatNumberID(payload.MoneyBack))
-	p.NewLines(2)
-
-	if payload.Footer.Statement != "" {
-		domain.PrintLeftAlignedText(p, uc.PaperWidth, payload.Footer.Statement)
-		p.NewLines(1)
-	}
-	domain.PrintLeftAlignedText(p, uc.PaperWidth, strings.ReplaceAll(payload.Footer.NoteID, "<br>", "\n"))
-	p.NewLines(2)
-
+	p.AppendRaw(line + "\n")
+	domain.PrintInvoiceItem(p, width, "Teller,", "Diterima,")
+	p.NewLines(4)
 	kasir := domain.ProcessName(payload.KasirName)
 	customer := domain.ProcessName(payload.CustomerName)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, "    Served By :", "Customer    ")
-	p.NewLines(6)
-	domain.PrintInvoiceItem(p, uc.PaperWidth, kasir, customer)
+	domain.PrintInvoiceItem(p, width, "( "+kasir+" )", "( "+customer+" )")
 	p.NewLines(2)
-
-	p.BoldOn()
-	p.AppendRaw("Perhatian / Note\n")
-	p.BoldOff()
-	domain.PrintLeftAlignedText(p, uc.PaperWidth, strings.ReplaceAll(payload.Footer.NoteID, "<br>", "\n"))
-	domain.PrintLeftAlignedText(p, uc.PaperWidth, strings.ReplaceAll(payload.Footer.NoteEN, "<br>", "\n"))
-	p.NewLines(6)
+	p.AppendRaw(line + "\n")
+	domain.PrintLeftAlignedText(p, width, strings.ReplaceAll(payload.Footer.NoteID, "<br>", "\n"))
+	domain.PrintLeftAlignedText(p, width, strings.ReplaceAll(payload.Footer.NoteEN, "<br>", "\n"))
+	p.NewLines(3)
 	p.SizeReset()
 	return nil
+}
+
+func numberValue(value any) int64 {
+	switch n := value.(type) {
+	case float64:
+		return int64(n)
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case string:
+		var parsed int64
+		_, _ = fmt.Sscan(n, &parsed)
+		return parsed
+	default:
+		return 0
+	}
+}
+
+func invoiceTableRow(width int, columns []string) string {
+	columnWidths := []int{8, 10, 9, width - 30}
+	if columnWidths[3] < 5 {
+		columnWidths = []int{6, 8, 7, width - 24}
+	}
+	var row strings.Builder
+	for index, value := range columns {
+		if index >= len(columnWidths) {
+			break
+		}
+		columnWidth := columnWidths[index]
+		if utf8.RuneCountInString(value) > columnWidth {
+			value = string([]rune(value)[:columnWidth])
+		}
+		if index > 0 {
+			row.WriteByte(' ')
+		}
+		padding := columnWidth - utf8.RuneCountInString(value)
+		if index == 0 {
+			row.WriteString(value)
+			row.WriteString(strings.Repeat(" ", padding))
+		} else {
+			row.WriteString(strings.Repeat(" ", padding))
+			row.WriteString(value)
+		}
+	}
+	return row.String()
 }
