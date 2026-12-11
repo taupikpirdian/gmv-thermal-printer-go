@@ -103,7 +103,6 @@ func (uc PrintInvoiceUseCase) Execute(p PrinterEngine, payload domain.Payload) e
 	kasir := domain.ProcessName(payload.KasirName)
 	customer := domain.ProcessName(payload.CustomerName)
 	domain.PrintInvoiceItem(p, width, "( "+kasir+" )", "( "+customer+" )")
-	p.NewLines(2)
 	p.AppendRaw(line + "\n")
 	domain.PrintLeftAlignedText(p, width, strings.ReplaceAll(payload.Footer.NoteID, "<br>", "\n"))
 	domain.PrintLeftAlignedText(p, width, strings.ReplaceAll(payload.Footer.NoteEN, "<br>", "\n"))
