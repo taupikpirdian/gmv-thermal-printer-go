@@ -60,7 +60,7 @@ else
   exit 1
 fi
 
-ldflags="-X other/go-printer-termal/infrastructure/config.EmbeddedEnvBase64=${b64}"
+ldflags="-H=windowsgui -X other/go-printer-termal/infrastructure/config.EmbeddedEnvBase64=${b64}"
 
 echo "Building clientMidasPrinter.exe with embedded secrets (WSL sh)..."
 cd "$ROOT_DIR"

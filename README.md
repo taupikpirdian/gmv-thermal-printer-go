@@ -2,7 +2,7 @@
 
 A Go Print Agent with a realtime terminal dashboard that receives GMV invoice jobs over MQTT and submits the existing ESC/POS receipt layout to a Windows printer. Each installation has a persistent UUID, its own MQTT subscription, a serial print queue and durable job deduplication. The invoice layout and ESC/POS encoder are preserved.
 
-Physical printing uses the existing Windows printer library, previously tested with the EPSON TM-U220. macOS and Linux support builds, dry-run rendering and automated tests. The TUI uses Bubble Tea v2 and Lip Gloss v2; a headless mode supports services and redirected output. There is no desktop GUI or system tray.
+Physical printing uses the existing Windows printer library, previously tested with the EPSON TM-U220. macOS and Linux support builds, dry-run rendering and automated tests. The dashboard uses Bubble Tea v2 and Lip Gloss v2. Windows hosts the same dashboard in a native window with System Tray integration; a headless mode supports services and redirected output.
 
 ## Requirements
 
@@ -42,7 +42,7 @@ AGENT_DATA_DIR=
 | `MQTT_CA_FILE` | Optional PEM file adding trusted CAs; certificate verification stays enabled |
 | Local printer profile | Configure name/character width/legacy OFFSITE through **P**; stored per device |
 
-The existing `MQTT_AUTH_USERNAME`/`MQTT_AUTH_PASSWORD` aliases and XML settings loader remain available. Environment settings take precedence over values loaded from `setting.xml`. The loader searches embedded configuration, `.env` in the working directory, `.env` beside the executable, then legacy `%APPDATA%/MidasPrinter/.env` and `%ProgramData%/MidasPrinter/.env`, and finally `%APPDATA%/GarudaPrintAgent/.env`; later files override earlier ones. The Garuda installer writes the final per-user file, so installed credentials remain available when the executable or working directory changes. Use a dedicated application folder and remove stale overrides when migrating. Explicit command-line data directory, device name and dry-run flags override their loaded settings.
+The existing `MQTT_AUTH_USERNAME`/`MQTT_AUTH_PASSWORD` aliases and XML settings loader remain available. Environment settings take precedence over values loaded from `setting.xml`. The loader searches embedded configuration, `.env` in the working directory, `.env` beside the executable, then legacy `%APPDATA%/MidasPrinter/.env` and `%ProgramData%/MidasPrinter/.env`, then `%APPDATA%/GarudaPrintAgent/.env` for older installations, and finally `%APPDATA%/GMVPrintAgent/.env`; later files override earlier ones. The Garuda installer writes the final per-user file, so installed credentials remain available when the executable or working directory changes. Use a dedicated application folder and remove stale overrides when migrating. Explicit command-line data directory, device name and dry-run flags override their loaded settings.
 
 A saved local printer profile takes precedence over all legacy printer environment/XML values. `PRINTER_NAME`, `PAPER_WIDTH` and `OFFSITE` are migration fallbacks only when no profile has been saved; they are no longer needed in new `.env` files. Obsolete merchant topics, manually assigned Client IDs and MQTT_HOST/MQTT_PORT values can be removed.
 
@@ -76,15 +76,17 @@ The `vendor/` directory is generated locally and ignored by Git. Run `go mod ven
 
 ```powershell
 go mod vendor
-go build -mod=vendor -o garuda-print-agent.exe ./cmd/printer
-.\valas-print-midas.exe
+go build -mod=vendor -ldflags "-H=windowsgui" -o garuda-print-agent.exe ./cmd/printer
+.\garuda-print-agent.exe
 ```
 
-An interactive terminal opens the realtime dashboard. It shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. On Windows, Printer status follows the selected printer’s spooler/driver status; it is checked at startup and every five seconds. Dry run and unsupported platforms keep `unknown`. With `WEB_URL` and `PRINTER_AGENT_API_KEY` configured, pairing is checked at startup and every 30 seconds. The dashboard shows paired/unpaired and the number of paired browsers; failures mark the last count stale. Without both settings, pairing reports `unavailable`. Pairing does not prevent printing. Press **Q** or **Ctrl+C** for graceful shutdown; the dashboard remains visible while active workers finish.
+The realtime dashboard shows device identity, MQTT connection and subscription readiness, printer/pairing state, last heartbeat, reconnect attempts, print statistics and recent activity. On Windows, printer status follows the selected printer's spooler/driver status; it is checked at startup and every five seconds. Dry run and unsupported platforms keep `unknown`. With `WEB_URL` and `PRINTER_AGENT_API_KEY` configured, pairing is checked at startup and every 30 seconds. Failures mark the last count stale. Without both settings, pairing reports `unavailable`. Pairing does not prevent printing. On Windows, **X**, **Q** and **Ctrl+C** hide the dashboard to the System Tray; **Exit Application** in the tray requests graceful shutdown. On macOS/Linux, **Q** or **Ctrl+C** retain their shutdown behavior.
+
+The Windows tray uses the application logo, dynamic MQTT/printer status, **Open Application**, and **Exit Application**. Double-click the icon or launch the executable again to restore the same window. A per-user/session named mutex prevents duplicate workers/connections, including headless launches. One notification is requested on the first hide of each session. The active print can finish during shutdown; a worker still blocked after 15 seconds causes a failure exit so Task Scheduler can restart it. Windows logoff/shutdown gets a shorter, four-second cleanup window. See [Windows desktop and startup details](docs/windows-desktop.md).
 
 ## Terminal dashboard and headless mode
 
-Existing commands keep their behavior, with an interactive dashboard enabled by default when stdin and stdout are TTYs:
+Windows opens its dashboard by default. macOS/Linux enable the terminal dashboard when stdin and stdout are TTYs:
 
 ```bash
 # Interactive production mode (Windows physical printer)
@@ -100,7 +102,7 @@ go run -mod=vendor ./cmd/printer -headless
 go run -mod=vendor ./cmd/printer -dry-run -headless
 ```
 
-Redirected input/output, system services and `TERM=dumb` automatically select headless mode. No terminal escape sequences are emitted in headless mode; logs are JSON on stderr. The existing `-show-device-id` command still prints only the UUID and exits.
+On macOS/Linux, redirected input/output, system services and `TERM=dumb` automatically select headless mode. On Windows, use `-headless` explicitly for service/CLI operation; it has no visible dashboard or tray but retains the instance gate and shutdown IPC. A second GUI launch cannot turn an existing headless session into a dashboard. Headless logs are JSON on stderr. The existing `-show-device-id` command still prints only the UUID and exits; use a console-subsystem build for interactive CLI output on Windows.
 
 | Key | Action |
 | --- | --- |
@@ -111,7 +113,7 @@ Redirected input/output, system services and `TERM=dumb` automatically select he
 | `Esc` / `B` | Return to the dashboard |
 | `↑` / `↓`, `J` / `K` | Scroll the current view |
 | `PgUp` / `PgDn`, `Home` / `End` | Page through long views; End resumes log following |
-| `Q` / `Ctrl+C` | Request graceful shutdown |
+| `Q` / `Ctrl+C` | Hide to tray on Windows; request graceful shutdown on macOS/Linux |
 
 The operational dashboard puts the current print state beside concise device status, with a short Device ID and four numeric cards: Received, Pending, Processed (or Simulated in dry-run mode), and Failed. Full identity, MQTT connection details, QoS/TLS, reconnect attempts, legacy mode and duplicate counts are available under **D**. Main status distinguishes preparing an invoice, sending it to the printer, unverified spooler submission, simulation and failures. Failed/uncertain outcomes stay visible until new processing begins; recent submission/simulation messages return to waiting after ten seconds.
 
@@ -148,11 +150,15 @@ Give the client the versioned installer, for example **`dist/garuda-print-agent-
 3. Optionally enter both the HTTPS website URL and the pairing API key, or leave both empty.
 4. Click **Instal**, then open **Garuda Print Agent** using the Desktop or Start Menu shortcut. Select the installed printer with **P**. MQTT credentials are used when the application starts; installation does not test live authentication.
 
-Application files are installed at `%LOCALAPPDATA%\Programs\Garuda Print Agent`. The installer writes UTF-8 configuration to `%APPDATA%\GarudaPrintAgent\.env`, with password fields masked in the wizard and file access limited to the installing Windows user and SYSTEM. The file contains plaintext credentials; do not share it. Credentials are not passed as command-line arguments or embedded in the release executable.
+The installer automatically creates `Garuda Print Agent.lnk` on the installing user's Windows Desktop, including a Desktop redirected to OneDrive. It verifies that the shortcut exists and points to the installed executable before reporting installation success.
 
-For updates or configuration changes, close the agent with **Q** and rerun the installer. Existing Garuda settings prefill the form, including masked passwords. The existing default device-state directory remains `%APPDATA%\GMVPrintAgent` to preserve Device ID, jobs and printer settings. Legacy `AGENT_DATA_DIR` settings continue to apply. Never copy another PC's device state into an installation.
+Application files are installed at `%LOCALAPPDATA%\Programs\Garuda Print Agent`. The installer writes UTF-8 configuration to `%APPDATA%\GMVPrintAgent\.env`, with password fields masked in the wizard and file access limited to the installing Windows user and SYSTEM. The file contains plaintext credentials; do not share it. Credentials are not passed as command-line arguments or embedded in the release executable.
 
-Uninstall from **Settings → Apps → Garuda Print Agent** or the Start Menu uninstall shortcut. Uninstall removes program files and shortcuts; configuration and device state remain for reinstallation. There is no automatic launch at Windows sign-in.
+For updates or configuration changes, select **Exit Application** in the System Tray and rerun the installer. Existing settings prefill the form, including masked passwords. Older `%APPDATA%\GarudaPrintAgent\.env` settings are merged into `%APPDATA%\GMVPrintAgent\.env` after a successful save; values already in the GMV file take priority. The old configuration file is then removed, along with its folder if empty. Other files in the old folder are retained. The existing default device-state directory remains `%APPDATA%\GMVPrintAgent` to preserve Device ID, jobs and printer settings. Legacy `AGENT_DATA_DIR` settings continue to apply. Never copy another PC's device state into an installation.
+
+**Run GMV Print Agent automatically when Windows starts** is checked on a fresh installation. It registers the **GMV Print Agent** task under `\GMVPrintAgent-<user-SID>\`, with a logon trigger delayed 30 seconds, Interactive User/standard privileges, a one-minute failure restart interval (999 attempts), unlimited runtime, Ignore New instance policy and battery operation enabled. No network prerequisite is imposed. Upgrades retain the prior task's enabled state; unchecking the box removes the task. Registration updates the executable and working directory using the actual installation folder. An elevated installer first relaunches under the desktop user's token/environment. If launch-after-install is checked, an enabled startup task also owns that first launch.
+
+Uninstall from **Settings → Apps → Garuda Print Agent** or the Start Menu uninstall shortcut. After confirmation, uninstall removes the startup task, requests graceful shutdown of the existing agent with `-request-exit`, and waits for it to exit before deleting files. It then removes program files, shortcuts, and the `GMVPrintAgent` and `GarudaPrintAgent` folders in this user's Roaming and Local AppData, including configuration, Device ID, job history, printer settings and installer logs. Reinstalling creates a new Device ID. A custom `AGENT_DATA_DIR` outside these folders is not removed.
 
 ### Building the installer on the developer machine
 
@@ -181,7 +187,7 @@ Untuk rilis berikutnya, ubah `APP_VERSION` di `.env`, lalu jalankan perintah bui
 
 Kirim **hanya file installer tersebut** ke PC client Windows 10/11 x64. Client menjalankannya, mengisi server MQTT, username, password dan nama perangkat, lalu klik **Instal**. Website dan API key pairing bisa diisi bersama jika diperlukan. Setelah selesai, buka shortcut Garuda dan tekan **P** untuk memilih printer. PC client tidak perlu Go, source code, atau proses build.
 
-The script builds the agent for Windows amd64 and embeds it with the installation wizard. It uses vendored dependencies when available, otherwise the module cache/downloads. Only `APP_VERSION` is read from the developer's `.env`; credentials and device state are not included. Generated payload files are cleaned up after the build. MQTT credentials are entered during installation and saved to `%APPDATA%\GarudaPrintAgent\.env` on the client.
+The script builds the agent for Windows amd64 and embeds it with the installation wizard. It uses vendored dependencies when available, otherwise the module cache/downloads. Only `APP_VERSION` is read from the developer's `.env`; credentials and device state are not included. Generated payload files are cleaned up after the build. MQTT credentials are entered during installation and saved to `%APPDATA%\GMVPrintAgent\.env` on the client.
 
 Configuration-discovery tests run with `go test ./infrastructure/config`. With PowerShell available, `pwsh -NoProfile -File scripts/test_windows_installer.ps1` parses both wizard scripts and tests URL validation and special-character credential serialization without opening the installer or connecting to a broker.
 
@@ -193,9 +199,19 @@ Before distributing a release, smoke-test on Windows with a user profile whose p
 - Launch using each shortcut, select a printer with **P**, restart, and confirm the same Device ID and printer selection.
 - Rerun setup while Garuda is open and confirm it requests closing the agent; then close it, update and verify the Device ID is unchanged.
 - Confirm an existing legacy machine `.env` cannot override the new Garuda credentials.
-- Uninstall and reinstall, confirming shortcuts/app entries are removed and configuration/device state survive.
+- Uninstall and reinstall, confirming shortcuts/app entries and application AppData folders are removed, and a new Device ID is created.
 
 Windows Forms, ACLs, shortcut creation, uninstall registration and physical printing require Windows verification; cross compilation on macOS alone does not verify these operations.
+
+### Jika installer tidak menampilkan jendela
+
+Launcher menjalankan PowerShell dengan `CREATE_NO_WINDOW` untuk meniadakan konsol tanpa meminta Windows menyembunyikan formulir instalasi. Kegagalan startup ditampilkan melalui dialog Windows dari launcher, termasuk jika Windows Forms gagal dimuat.
+
+Log tahapan startup ada di `%LOCALAPPDATA%\GarudaPrintAgent\installer.log`. Tekan **Win + R**, masukkan path tersebut, lalu Enter. Log diperbarui pada setiap percobaan dan mencatat tahap seperti `bootstrap-start`, `payload-ready`, `wizard-starting`, `forms-loaded` dan `form-shown`. Error dicatat sebagai jenis exception dan nomor baris; password, API key dan isi exception tidak dicatat.
+
+Jika file log belum dibuat setelah installer dijalankan, executable mungkin belum berhasil memulai. Periksa apakah file selesai disalin/diunduh dan lihat riwayat blokir pada Windows Security. Jika log ada tetapi formulir belum muncul, gunakan tahap terakhir di log untuk diagnosis.
+
+Pengembang yang memakai Windows dengan desktop interaktif dapat menjalankan `go test ./cmd/installer -run TestWizardLaunchDisplaysGUI -count=1`. Test ini membuka dan menutup formulir Windows Forms sungguhan melalui launcher, lalu memeriksa visibilitas jendelanya; test ini tidak melakukan instalasi atau menghubungi MQTT.
 
 ## Building a portable Windows executable from macOS
 
@@ -203,7 +219,7 @@ Both Intel and Apple Silicon Macs can build a Windows 64-bit executable:
 
 ```bash
 go mod vendor
-GOOS=windows GOARCH=amd64 go build -mod=vendor -o garuda-print-agent.exe ./cmd/printer
+GOOS=windows GOARCH=amd64 go build -mod=vendor -ldflags '-H=windowsgui' -o garuda-print-agent.exe ./cmd/printer
 ```
 
 Windows amd64 builds automatically embed the application logo from the checked-in `cmd/printer/rsrc_windows_amd64.syso` resource. This also applies to `scripts/build_with_secrets.sh`; no extra tool is needed for normal builds. The original logo is in `assets/app-icon.png`, with Windows icon sizes from 16 to 256 pixels in `assets/app.ico`.
@@ -282,7 +298,7 @@ Terminal B:
 go run -mod=vendor ./cmd/printer -dry-run -data-dir /tmp/gmv-agent-b -device-name TEST-KASIR-B
 ```
 
-On Windows, use `-data-dir "$env:TEMP\gmv-agent-a"` and `-data-dir "$env:TEMP\gmv-agent-b"`. The flags take precedence over `AGENT_DATA_DIR` in `.env`.
+On Windows, use separate Windows user sessions for two agents: the named mutex deliberately prevents two instances in the same user session, even with different data directories. `-data-dir` still takes precedence over `AGENT_DATA_DIR` in `.env`.
 
 1. Copy each Device ID from its startup log. Both should reach MQTT online using different subscriptions.
 2. In a WSS-capable MQTT test client, use the configured broker credentials, subscribe to each device's status/heartbeat/ack topics, and publish the sample command to A's `/print` topic after replacing `device_id` with A's UUID. Use QoS 1 and retain=false. A should report `received`, `processing`, then `submitted` with a **DRY RUN** message. B must not process the job.

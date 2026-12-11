@@ -82,8 +82,9 @@ func LoadDefaultEnv() {
 	if programData != "" {
 		_ = LoadDotEnvIfExists(filepath.Join(programData, "MidasPrinter", ".env"))
 	}
-	// Per-user Garuda installation settings override all legacy file locations.
+	// Read older installations first; the shared GMV config/state folder wins.
 	if appdata != "" {
 		_ = LoadDotEnvIfExists(filepath.Join(appdata, "GarudaPrintAgent", ".env"))
+		_ = LoadDotEnvIfExists(filepath.Join(appdata, "GMVPrintAgent", ".env"))
 	}
 }

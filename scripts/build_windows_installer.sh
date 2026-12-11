@@ -40,7 +40,7 @@ if [ -d vendor ]; then
 fi
 
 echo "Building Garuda Print Agent $VERSION for Windows x64..."
-go build -mod="$MOD_MODE" -trimpath -o cmd/installer/payload/garuda-print-agent.exe ./cmd/printer
+go build -mod="$MOD_MODE" -trimpath -ldflags "-H=windowsgui" -o cmd/installer/payload/garuda-print-agent.exe ./cmd/printer
 cp assets/app.ico cmd/installer/payload/app.ico
 # Reuse the application's checked-in Windows icon resource for the setup binary.
 cp cmd/printer/rsrc_windows_amd64.syso cmd/installer/rsrc_windows_amd64.syso

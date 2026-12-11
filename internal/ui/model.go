@@ -59,6 +59,7 @@ type Model struct {
 	testPrinting, testPrintWarning bool
 	testPrintNotice                string
 	testPrintUntil                 time.Time
+	hideWindow                     func()
 }
 
 func New(ctx context.Context, source Source, controls Controls, finished <-chan struct{}) *Model {
@@ -139,6 +140,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.openPrinterSettings()
 			}
 		case "q", "ctrl+c":
+			if m.hideWindow != nil {
+				m.hideWindow()
+				return m, nil
+			}
 			if !m.stopping {
 				m.stopping = true
 				m.controls.Shutdown()

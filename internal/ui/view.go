@@ -91,6 +91,9 @@ func (m *Model) View() tea.View {
 		hint = style.Render(m.testPrintNotice)
 	}
 	footer := shortcuts(w)
+	if m.hideWindow != nil {
+		footer = strings.ReplaceAll(footer, "Quit", "Hide")
+	}
 	if m.page == printerSettingsPage {
 		footer = "Tab Next  Enter Next / Save  Ctrl+S Save  Ctrl+T Test Print  Esc Cancel"
 		if w < 54 {
@@ -103,6 +106,11 @@ func (m *Model) View() tea.View {
 	lines = append(lines, muted.Render(hint), footer)
 	if m.height < 6 {
 		lines = []string{"Q Quit  ·  " + m.connectionLabel()}
+	}
+	if m.hideWindow != nil {
+		for i := range lines {
+			lines[i] = strings.ReplaceAll(lines[i], "Q Quit", "Q Hide")
+		}
 	}
 	if len(lines) > m.height {
 		lines = lines[:m.height]

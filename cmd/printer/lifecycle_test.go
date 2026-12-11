@@ -90,3 +90,20 @@ func TestShutdownWaitsForAllThreeServices(t *testing.T) {
 		t.Fatal("shutdown did not drain all three services")
 	}
 }
+
+func TestShutdownDeadlineOnlyExpiresForStuckServices(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan struct{})
+	expired := false
+	enforceShutdownDeadline(ctx, done, time.Millisecond, func() { expired = true })
+	if !expired {
+		t.Fatal("stuck worker had no shutdown deadline")
+	}
+	close(done)
+	expired = false
+	enforceShutdownDeadline(ctx, done, time.Hour, func() { expired = true })
+	if expired {
+		t.Fatal("clean shutdown treated as failure")
+	}
+}

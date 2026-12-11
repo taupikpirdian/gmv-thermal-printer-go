@@ -30,9 +30,15 @@ func TestInstalledGarudaConfigurationOverridesLegacyFiles(t *testing.T) {
 	write(filepath.Join(root, ".env"), "MQTT_USERNAME=working-directory\n")
 	write(filepath.Join(os.Getenv("APPDATA"), "MidasPrinter", ".env"), "MQTT_USERNAME=legacy-user\n")
 	write(filepath.Join(os.Getenv("ProgramData"), "MidasPrinter", ".env"), "MQTT_USERNAME=legacy-machine\nMQTT_CREDENTIAL_TARGET=obsolete\nMQTT_PASSWORD_FILE=missing\n")
+	legacyPath := filepath.Join(os.Getenv("APPDATA"), "GarudaPrintAgent", ".env")
+	write(legacyPath, "MQTT_USERNAME=older-garuda-user\n")
+	LoadDefaultEnv()
+	if os.Getenv("MQTT_USERNAME") != "older-garuda-user" {
+		t.Fatal("older Garuda installation no longer loads")
+	}
 	// The wizard quotes each value; the dotenv reader strips only the outer pair.
 	password := "  p@ss\"'=$#\\雪  "
-	write(filepath.Join(os.Getenv("APPDATA"), "GarudaPrintAgent", ".env"),
+	write(filepath.Join(os.Getenv("APPDATA"), "GMVPrintAgent", ".env"),
 		"MQTT_USERNAME=\"garuda-user\"\r\nMQTT_PASSWORD=\""+password+"\"\r\nMQTT_CREDENTIAL_TARGET=\"\"\r\nMQTT_PASSWORD_FILE=\"\"\r\n")
 	LoadDefaultEnv()
 	if got := os.Getenv("MQTT_USERNAME"); got != "garuda-user" {

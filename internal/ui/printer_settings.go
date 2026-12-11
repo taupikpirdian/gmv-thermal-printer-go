@@ -190,6 +190,10 @@ func (m *Model) printerKey(key tea.KeyPressMsg) tea.Cmd {
 		return m.startTestPrint()
 	}
 	if command == "ctrl+c" {
+		if m.hideWindow != nil {
+			m.hideWindow()
+			return nil
+		}
 		if form.saving {
 			m.quitAfterSave = true
 		} else if !m.stopping {

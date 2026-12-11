@@ -19,8 +19,10 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"other/go-printer-termal/domain"
+	"other/go-printer-termal/internal/desktop"
 	"other/go-printer-termal/internal/monitor"
 	"other/go-printer-termal/internal/ui"
 )
@@ -28,6 +30,7 @@ import (
 func main() {
 	if err := run(); err != nil {
 		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("Print Agent stopped", "error", err.Error())
+		desktop.ReportError(err)
 		os.Exit(1)
 	}
 }
@@ -35,17 +38,41 @@ func run() (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg.LoadDefaultEnv()
-	options, err := cfg.LoadAgentConfig()
-	if err != nil {
-		return err
-	}
+	options, configErr := cfg.LoadAgentConfig()
 	version := options.AppVersion
 	dataDir := flag.String("data-dir", options.DataDir, "Persistent identity and job data directory")
 	deviceName := flag.String("device-name", options.DeviceName, "Display name for this device")
 	dryRun := flag.Bool("dry-run", options.DryRun, "Render invoices without accessing a physical printer")
 	headless := flag.Bool("headless", false, "Disable interactive dashboard and emit structured JSON logs")
 	showIdentity := flag.Bool("show-device-id", false, "Print the persistent Device ID and exit")
+	requestExit := flag.Bool("request-exit", false, "Request graceful shutdown of the existing Windows agent")
 	flag.Parse()
+	if *requestExit {
+		return desktop.RequestExit(20 * time.Second)
+	}
+	var err error
+	var window *desktop.Host
+	if desktop.Supported() && !*showIdentity {
+		var activated bool
+		window, activated, err = desktop.Open(!*headless)
+		if err != nil {
+			return err
+		}
+		if activated {
+			return nil
+		}
+		defer window.Close()
+		go func(shutdownCtx context.Context) {
+			select {
+			case <-window.ExitRequested():
+				stop()
+			case <-shutdownCtx.Done():
+			}
+		}(ctx)
+	}
+	if configErr != nil {
+		return configErr
+	}
 	store, err := localstate.Open(*dataDir)
 	if err != nil {
 		return fmt.Errorf("open agent state: %w", err)
@@ -80,7 +107,7 @@ func run() (runErr error) {
 		}
 		pairingStatus = "checking"
 	}
-	interactive := !*headless && ui.Interactive(os.Stdin, os.Stdout)
+	interactive := !*headless && (window != nil || ui.Interactive(os.Stdin, os.Stdout))
 	runtime := monitor.New(monitor.Info{
 		DeviceName: *deviceName, DeviceID: store.DeviceID(), ClientID: "gmv-printer-" + store.DeviceID(), Version: version, Hostname: hostname,
 		BrokerURL: options.BrokerURL, Topic: "gmv/printer/" + store.DeviceID() + "/print", LogPath: filepath.Join(*dataDir, "logs", "agent.log"),
@@ -140,12 +167,30 @@ func run() (runErr error) {
 			runtime.Log("error", fmt.Sprintf("Print Agent stopped: %v", err))
 		}
 		result <- err
+		if window != nil {
+			window.ServicesStopped()
+		}
 		close(done)
 	}()
+	if window != nil {
+		go enforceShutdownDeadline(ctx, done, 15*time.Second, func() {
+			// Do not close shared stores under a driver that is still writing.
+			// Durable "processing" jobs recover as uncertain on the next launch.
+			log.Print("Shutdown deadline exceeded; terminating blocked Windows driver/worker")
+			window.Close()
+			os.Exit(1)
+		})
+	}
 	if interactive {
 		uiCtx, stopUI := context.WithCancel(context.Background())
 		defer stopUI()
-		uiErr := ui.Run(ui.New(uiCtx, runtime, controls, done))
+		model := ui.New(uiCtx, runtime, controls, done)
+		var uiErr error
+		if window != nil {
+			uiErr = ui.RunDesktop(model, window)
+		} else {
+			uiErr = ui.Run(model)
+		}
 		controls.Shutdown()
 		<-done
 		serviceErr := <-result
@@ -156,6 +201,22 @@ func run() (runErr error) {
 	}
 	<-done
 	return <-result
+}
+
+func enforceShutdownDeadline(ctx context.Context, done <-chan struct{}, timeout time.Duration, expire func()) {
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return
+	case <-timer.C:
+		expire()
+	}
 }
 
 type agentControls struct {
