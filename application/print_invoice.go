@@ -38,6 +38,7 @@ func (uc PrintInvoiceUseCase) Execute(p PrinterEngine, payload domain.Payload) e
 	p.BoldOn()
 	p.AppendRaw(strings.ToUpper(title) + "\n")
 	p.BoldOff()
+	p.NewLine()
 
 	p.AlignLeft()
 	domain.PrintInvoiceItem(p, width, "No.", payload.NoOrder)
