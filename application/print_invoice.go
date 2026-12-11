@@ -107,7 +107,7 @@ func (uc PrintInvoiceUseCase) Execute(p PrinterEngine, payload domain.Payload) e
 	p.AppendRaw(line + "\n")
 	domain.PrintLeftAlignedText(p, width, strings.ReplaceAll(payload.Footer.NoteID, "<br>", "\n"))
 	domain.PrintLeftAlignedText(p, width, strings.ReplaceAll(payload.Footer.NoteEN, "<br>", "\n"))
-	p.NewLines(3)
+	p.NewLines(6)
 	p.SizeReset()
 	return nil
 }
