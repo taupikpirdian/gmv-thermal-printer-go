@@ -60,7 +60,11 @@ func (uc PrintInvoiceUseCase) Execute(p PrinterEngine, payload domain.Payload) e
 		total := numberValue(d.Total)
 		currency := d.Currency
 		if d.Denom != "" {
-			currency += " " + d.Denom
+			denom := d.Denom
+			if strings.Contains(denom, ".") {
+				denom = strings.TrimSuffix(strings.TrimRight(denom, "0"), ".")
+			}
+			currency += " " + denom
 		}
 		p.AppendRaw(invoiceTableRow(width, []string{currency, domain.FormatNumberID(amount), d.Rate, domain.FormatNumberID(total)}) + "\n")
 	}
