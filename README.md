@@ -42,7 +42,7 @@ AGENT_DATA_DIR=
 | `MQTT_CA_FILE` | Optional PEM file adding trusted CAs; certificate verification stays enabled |
 | Local printer profile | Configure name/character width/legacy OFFSITE through **P**; stored per device |
 
-The existing `MQTT_AUTH_USERNAME`/`MQTT_AUTH_PASSWORD` aliases and XML settings loader remain available. Environment settings take precedence over values loaded from `setting.xml`. The existing loader searches embedded configuration, `.env` in the working directory, `.env` beside the executable, then `%APPDATA%/MidasPrinter/.env` and `%ProgramData%/MidasPrinter/.env`; later files override earlier ones. Use a dedicated application folder and remove stale overrides when migrating. Explicit command-line data directory, device name and dry-run flags override their loaded settings.
+The existing `MQTT_AUTH_USERNAME`/`MQTT_AUTH_PASSWORD` aliases and XML settings loader remain available. Environment settings take precedence over values loaded from `setting.xml`. The loader searches embedded configuration, `.env` in the working directory, `.env` beside the executable, then legacy `%APPDATA%/MidasPrinter/.env` and `%ProgramData%/MidasPrinter/.env`, and finally `%APPDATA%/GarudaPrintAgent/.env`; later files override earlier ones. The Garuda installer writes the final per-user file, so installed credentials remain available when the executable or working directory changes. Use a dedicated application folder and remove stale overrides when migrating. Explicit command-line data directory, device name and dry-run flags override their loaded settings.
 
 A saved local printer profile takes precedence over all legacy printer environment/XML values. `PRINTER_NAME`, `PAPER_WIDTH` and `OFFSITE` are migration fallbacks only when no profile has been saved; they are no longer needed in new `.env` files. Obsolete merchant topics, manually assigned Client IDs and MQTT_HOST/MQTT_PORT values can be removed.
 
@@ -76,7 +76,7 @@ The `vendor/` directory is generated locally and ignored by Git. Run `go mod ven
 
 ```powershell
 go mod vendor
-go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
+go build -mod=vendor -o garuda-print-agent.exe ./cmd/printer
 .\valas-print-midas.exe
 ```
 
@@ -139,13 +139,71 @@ Settings are stored in `printer_settings` inside the existing `<data-dir>/state.
 
 A failure before state replacement keeps the previous profile active. If replacement succeeds but disk durability cannot be confirmed, the applied profile is kept consistent with the local file and the UI warns to verify it after restart; it does not falsely report rollback or confirmed persistence. Do not manually edit/delete the shared state file.
 
-## Building for Windows from macOS
+## Installing Garuda on a client Windows PC
+
+Give the client the versioned installer, for example **`dist/garuda-print-agent-setup-v1.0.1.exe`**. The client does not need Go, a source checkout, or a separate `.env` file. The installer targets Windows 10/11 x64, uses built-in Windows PowerShell/Windows Forms, and installs for the current user without administrator privileges. Install the printer's Windows driver separately.
+
+1. Run `garuda-print-agent-setup-<version>.exe` as the Windows user who will run Garuda.
+2. Enter the WSS broker URL, MQTT username/password and device name. The broker URL defaults to `wss://mqtt-gmv.rancangapp.com:443/mqtt`. Credentials are not included in the installer.
+3. Optionally enter both the HTTPS website URL and the pairing API key, or leave both empty.
+4. Click **Instal**, then open **Garuda Print Agent** using the Desktop or Start Menu shortcut. Select the installed printer with **P**. MQTT credentials are used when the application starts; installation does not test live authentication.
+
+Application files are installed at `%LOCALAPPDATA%\Programs\Garuda Print Agent`. The installer writes UTF-8 configuration to `%APPDATA%\GarudaPrintAgent\.env`, with password fields masked in the wizard and file access limited to the installing Windows user and SYSTEM. The file contains plaintext credentials; do not share it. Credentials are not passed as command-line arguments or embedded in the release executable.
+
+For updates or configuration changes, close the agent with **Q** and rerun the installer. Existing Garuda settings prefill the form, including masked passwords. The existing default device-state directory remains `%APPDATA%\GMVPrintAgent` to preserve Device ID, jobs and printer settings. Legacy `AGENT_DATA_DIR` settings continue to apply. Never copy another PC's device state into an installation.
+
+Uninstall from **Settings → Apps → Garuda Print Agent** or the Start Menu uninstall shortcut. Uninstall removes program files and shortcuts; configuration and device state remain for reinstallation. There is no automatic launch at Windows sign-in.
+
+### Building the installer on the developer machine
+
+Build dilakukan di komputer developer (macOS atau Linux), bukan di PC client. Siapkan Go sesuai versi minimum pada `go.mod` (1.24.8 atau lebih baru) dan jalankan perintah berikut dari direktori utama repository:
+
+```sh
+# Cek Go yang terpasang.
+go version
+
+# Pada checkout baru tanpa folder vendor, unduh dependency terlebih dahulu.
+go mod download
+
+# Build aplikasi Windows beserta installernya.
+sh scripts/build_windows_installer.sh
+```
+
+Jika folder `vendor` sudah tersedia, langkah `go mod download` bisa dilewati. Tidak perlu memasang Inno Setup, NSIS, Wine, atau PowerShell di komputer developer untuk melakukan build.
+
+Script membaca **hanya `APP_VERSION`** dari `.env` di direktori utama repository. Contoh dengan `APP_VERSION=v1.0.1`, hasil build adalah:
+
+```text
+dist/garuda-print-agent-setup-v1.0.1.exe
+```
+
+Untuk rilis berikutnya, ubah `APP_VERSION` di `.env`, lalu jalankan perintah build yang sama. Argumen versi opsional dapat menimpa nilai `.env`, misalnya `sh scripts/build_windows_installer.sh v1.0.2`. Jika versi tidak diisi melalui argumen maupun `.env`, default-nya `v1.0.0`. Nama file selalu huruf kecil dan mencantumkan versi; build dengan versi yang sama menimpa file versi tersebut, sementara versi lain tetap tersimpan.
+
+Kirim **hanya file installer tersebut** ke PC client Windows 10/11 x64. Client menjalankannya, mengisi server MQTT, username, password dan nama perangkat, lalu klik **Instal**. Website dan API key pairing bisa diisi bersama jika diperlukan. Setelah selesai, buka shortcut Garuda dan tekan **P** untuk memilih printer. PC client tidak perlu Go, source code, atau proses build.
+
+The script builds the agent for Windows amd64 and embeds it with the installation wizard. It uses vendored dependencies when available, otherwise the module cache/downloads. Only `APP_VERSION` is read from the developer's `.env`; credentials and device state are not included. Generated payload files are cleaned up after the build. MQTT credentials are entered during installation and saved to `%APPDATA%\GarudaPrintAgent\.env` on the client.
+
+Configuration-discovery tests run with `go test ./infrastructure/config`. With PowerShell available, `pwsh -NoProfile -File scripts/test_windows_installer.ps1` parses both wizard scripts and tests URL validation and special-character credential serialization without opening the installer or connecting to a broker.
+
+Before distributing a release, smoke-test on Windows with a user profile whose path contains spaces:
+
+- Cancel the form and confirm no application/configuration has been installed.
+- Confirm empty credentials, non-WSS broker URLs and an incomplete website/API-key pair are rejected.
+- Install using credentials containing spaces, quotes, `=`, `$`, backslashes and Unicode; verify the configured credentials connect successfully and the saved `.env` has no UTF-8 BOM.
+- Launch using each shortcut, select a printer with **P**, restart, and confirm the same Device ID and printer selection.
+- Rerun setup while Garuda is open and confirm it requests closing the agent; then close it, update and verify the Device ID is unchanged.
+- Confirm an existing legacy machine `.env` cannot override the new Garuda credentials.
+- Uninstall and reinstall, confirming shortcuts/app entries are removed and configuration/device state survive.
+
+Windows Forms, ACLs, shortcut creation, uninstall registration and physical printing require Windows verification; cross compilation on macOS alone does not verify these operations.
+
+## Building a portable Windows executable from macOS
 
 Both Intel and Apple Silicon Macs can build a Windows 64-bit executable:
 
 ```bash
 go mod vendor
-GOOS=windows GOARCH=amd64 go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
+GOOS=windows GOARCH=amd64 go build -mod=vendor -o garuda-print-agent.exe ./cmd/printer
 ```
 
 Windows amd64 builds automatically embed the application logo from the checked-in `cmd/printer/rsrc_windows_amd64.syso` resource. This also applies to `scripts/build_with_secrets.sh`; no extra tool is needed for normal builds. The original logo is in `assets/app-icon.png`, with Windows icon sizes from 16 to 256 pixels in `assets/app.ico`.
@@ -159,7 +217,7 @@ go run github.com/akavel/rsrc@v0.10.2 -ico assets/app.ico -arch amd64 -o cmd/pri
 Copy the executable and configured `.env` into the same folder on the Windows cashier computer. Install the printer, start the agent and use **P** to select its exact Windows printer name. Start it from that folder using PowerShell:
 
 ```powershell
-.\valas-print-midas.exe
+.\garuda-print-agent.exe
 ```
 
 A native macOS build is also available for dry-run testing:

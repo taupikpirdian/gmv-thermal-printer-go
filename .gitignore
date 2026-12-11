@@ -5,6 +5,9 @@
 /printer
 /.agent-data/
 /coverage.out
+/dist/
+/cmd/installer/payload/app.ico
+/cmd/installer/rsrc_windows_amd64.syso
 
 # Generated Go dependencies
 /vendor/
