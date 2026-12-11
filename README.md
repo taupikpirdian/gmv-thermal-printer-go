@@ -148,6 +148,14 @@ go mod vendor
 GOOS=windows GOARCH=amd64 go build -mod=vendor -o valas-print-midas.exe ./cmd/printer
 ```
 
+Windows amd64 builds automatically embed the application logo from the checked-in `cmd/printer/rsrc_windows_amd64.syso` resource. This also applies to `scripts/build_with_secrets.sh`; no extra tool is needed for normal builds. The original logo is in `assets/app-icon.png`, with Windows icon sizes from 16 to 256 pixels in `assets/app.ico`.
+
+After replacing `assets/app.ico`, regenerate the resource from the repository root using [rsrc](https://github.com/akavel/rsrc), then rebuild:
+
+```bash
+go run github.com/akavel/rsrc@v0.10.2 -ico assets/app.ico -arch amd64 -o cmd/printer/rsrc_windows_amd64.syso
+```
+
 Copy the executable and configured `.env` into the same folder on the Windows cashier computer. Install the printer, start the agent and use **P** to select its exact Windows printer name. Start it from that folder using PowerShell:
 
 ```powershell
